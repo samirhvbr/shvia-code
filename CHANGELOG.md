@@ -3,6 +3,26 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.16.8 - Replace chrono with jiff so cargo deny passes with an empty ignore list
+
+RUSTSEC-2026-0543 (chrono is unmaintained) reached the advisory database on 17/11/2026, and from
+then on every `test` run failed at `cargo deny check advisories`: master since 0.16.7 (#30), whose
+`cargo test` and `cargo clippy` steps passed. `deny.toml` keeps an empty ignore list on purpose,
+so the fix replaces the crate instead of adding an exception. The advisory recommends jiff or
+time; jiff reads the system time zone without the multi-thread caveat that `time` has on Unix.
+
+chrono was used only in `src/stats.rs`, for `anna stats`: turning a session's epoch into a local
+date and hour, "today", day arithmetic for streaks and the heatmap, and the weekday that aligns
+the heatmap to Monday. Each call has a direct jiff equivalent (`civil::Date`, `Zoned`, spans in
+days). The lockfile drops 12 crates (chrono, iana-time-zone and the Windows COM crates under it)
+and adds 7 (jiff, its tz database and portable-atomic).
+
+Measured: `anna stats` from this build and from the 0.16.7 build with chrono printed the same
+bytes for 918 synthetic sessions over 420 days, including the hours around the 2026 US DST
+changes, in America/New_York, America/Sao_Paulo, Asia/Kolkata and UTC, for every range and tab
+(24 of 24 identical), and `--html` wrote identical files. `cargo deny check advisories` passes;
+`cargo audit` keeps the two allowed yanked warnings (chacha20, clipboard-win).
+
 ## 0.16.7 - Advance url to 2.5.9 so the install-time audit passes again
 
 `./install.sh` runs `cargo audit` and stops on any finding (f165). RUSTSEC-2026-0592 (stack

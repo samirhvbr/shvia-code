@@ -9,7 +9,7 @@
 //! Render é dos vizinhos: `stats_term` (terminal ANSI) e `stats_html` (export).
 
 use crate::session::Session;
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
+use jiff::{civil::Date, tz::TimeZone, Timestamp, ToSpan, Zoned};
 use std::collections::HashMap;
 
 /// Tamanho do Moby-Dick em tokens, para a brincadeira do rodapé. Calibrado para
@@ -41,11 +41,11 @@ impl Range {
         }
     }
     /// Primeiro dia coberto (inclusivo), dado o "hoje".
-    fn since(self, today: NaiveDate) -> Option<NaiveDate> {
+    fn since(self, today: Date) -> Option<Date> {
         match self {
             Range::All => None,
-            Range::D30 => Some(today - Duration::days(29)),
-            Range::D7 => Some(today - Duration::days(6)),
+            Range::D30 => Some(today - 29.days()),
+            Range::D7 => Some(today - 6.days()),
         }
     }
 }
@@ -104,7 +104,7 @@ pub struct Stats {
 
 /// Registro derivado de uma sessão (interno).
 struct Rec {
-    date: NaiveDate,
+    date: Date,
     hour: u32,
     model: Option<String>,
     tokens: i64,
@@ -125,15 +125,15 @@ fn conversa(s: &Session) -> usize {
 /// o id não for um epoch válido (sessão malformada).
 fn rec_of(s: &Session) -> Option<Rec> {
     let ts: i64 = s.id.parse().ok()?;
-    let dt = Local.timestamp_opt(ts, 0).single()?;
+    let dt = Timestamp::from_second(ts).ok()?.to_zoned(TimeZone::system());
     let model = s
         .model
         .as_ref()
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty());
     Some(Rec {
-        date: dt.date_naive(),
-        hour: dt.hour(),
+        date: dt.date(),
+        hour: u32::try_from(dt.hour()).ok()?,
         model,
         tokens: s.tokens.max(0),
         cost: s.cost.max(0.0),
@@ -143,11 +143,11 @@ fn rec_of(s: &Session) -> Option<Rec> {
 
 /// Entrada pública: agrega usando o "hoje" local.
 pub fn compute(sessions: &[Session], range: Range) -> Stats {
-    compute_at(sessions, range, Local::now().date_naive())
+    compute_at(sessions, range, Zoned::now().date())
 }
 
 /// Núcleo testável: recebe o "hoje" injetado.
-pub fn compute_at(sessions: &[Session], range: Range, today: NaiveDate) -> Stats {
+pub fn compute_at(sessions: &[Session], range: Range, today: Date) -> Stats {
     let since = range.since(today);
     let recs: Vec<Rec> = sessions
         .iter()
@@ -167,7 +167,7 @@ pub fn compute_at(sessions: &[Session], range: Range, today: NaiveDate) -> Stats
     let model_known = recs.iter().any(|r| r.model.is_some());
 
     // Dias ativos / sequências.
-    let mut days: Vec<NaiveDate> = recs.iter().map(|r| r.date).collect();
+    let mut days: Vec<Date> = recs.iter().map(|r| r.date).collect();
     days.sort_unstable();
     days.dedup();
     let active_days = days.len();
@@ -181,7 +181,7 @@ pub fn compute_at(sessions: &[Session], range: Range, today: NaiveDate) -> Stats
     let favorite_model = mode_model(&recs);
 
     // Heatmap.
-    let mut per_day: HashMap<NaiveDate, u32> = HashMap::new();
+    let mut per_day: HashMap<Date, u32> = HashMap::new();
     for r in &recs {
         *per_day.entry(r.date).or_insert(0) += 1;
     }
@@ -212,17 +212,17 @@ pub fn compute_at(sessions: &[Session], range: Range, today: NaiveDate) -> Stats
 /// Sequência ATUAL: dias consecutivos terminando no dia ativo mais recente,
 /// desde que esse dia seja hoje ou ontem (senão a sequência está quebrada → 0).
 /// `days` deve estar ordenado e sem repetição.
-pub fn current_streak(days: &[NaiveDate], today: NaiveDate) -> usize {
+pub fn current_streak(days: &[Date], today: Date) -> usize {
     let Some(&last) = days.last() else { return 0 };
-    if last != today && last != today - Duration::days(1) {
+    if last != today && last != today - 1.day() {
         return 0;
     }
     let mut streak = 1;
-    let mut expected = last - Duration::days(1);
+    let mut expected = last - 1.day();
     for &d in days.iter().rev().skip(1) {
         if d == expected {
             streak += 1;
-            expected -= Duration::days(1);
+            expected -= 1.day();
         } else {
             break;
         }
@@ -231,13 +231,13 @@ pub fn current_streak(days: &[NaiveDate], today: NaiveDate) -> usize {
 }
 
 /// Maior sequência de dias consecutivos no histórico. `days` ordenado e único.
-pub fn longest_streak(days: &[NaiveDate]) -> usize {
+pub fn longest_streak(days: &[Date]) -> usize {
     let mut best = 0usize;
     let mut run = 0usize;
-    let mut prev: Option<NaiveDate> = None;
+    let mut prev: Option<Date> = None;
     for &d in days {
         run = match prev {
-            Some(p) if d == p + Duration::days(1) => run + 1,
+            Some(p) if d == p + 1.day() => run + 1,
             _ => 1,
         };
         best = best.max(run);
@@ -312,31 +312,31 @@ fn model_rows(recs: &[Rec]) -> Vec<ModelRow> {
 }
 
 fn build_heatmap(
-    per_day: &HashMap<NaiveDate, u32>,
+    per_day: &HashMap<Date, u32>,
     range: Range,
-    today: NaiveDate,
-    first_active: Option<NaiveDate>,
+    today: Date,
+    first_active: Option<Date>,
 ) -> Heatmap {
     // Início bruto da janela (inclusivo).
     let start_raw = match range {
-        Range::D7 => today - Duration::days(6),
-        Range::D30 => today - Duration::days(29),
+        Range::D7 => today - 6.days(),
+        Range::D30 => today - 29.days(),
         // Tudo: da primeira atividade, com teto de ~53 semanas.
         Range::All => first_active
             .unwrap_or(today)
-            .max(today - Duration::days(370)),
+            .max(today - 370.days()),
     };
     // Alinha o começo à segunda-feira da semana do start_raw.
-    let back = start_raw.weekday().num_days_from_monday() as i64;
-    let start = start_raw - Duration::days(back);
-    let total = (today - start).num_days().max(0) + 1;
+    let back = i64::from(start_raw.weekday().to_monday_zero_offset());
+    let start = start_raw - back.days();
+    let total = i64::from((today - start).get_days()).max(0) + 1;
     let weeks_n = ((total + 6) / 7) as usize;
 
     let mut weeks = Vec::with_capacity(weeks_n);
     for w in 0..weeks_n {
         let mut col = [None; 7];
         for (d, cell) in col.iter_mut().enumerate() {
-            let date = start + Duration::days((w * 7 + d) as i64);
+            let date = start + ((w * 7 + d) as i64).days();
             if date >= start_raw && date <= today {
                 *cell = Some(per_day.get(&date).copied().unwrap_or(0));
             }
@@ -435,8 +435,8 @@ pub fn fmt_hour(h: u32) -> String {
 mod tests {
     use super::*;
 
-    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    fn d(y: i16, m: i8, day: i8) -> Date {
+        jiff::civil::date(y, m, day)
     }
 
     #[test]

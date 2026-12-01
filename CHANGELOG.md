@@ -3,6 +3,20 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.16.7 - Advance url to 2.5.9 so the install-time audit passes again
+
+`./install.sh` runs `cargo audit` and stops on any finding (f165). RUSTSEC-2026-0592 (stack
+overflow in `Url::origin()` on nested `blob:` URLs, published 20/11/2026) flagged url 2.5.8, so
+the installer aborted on macOS on 01/12/2026 before building, and a new Mac could not get anna
+for the Desktop build. The lockfile moves url to 2.5.9, the patched release, and form_urlencoded
+from 1.2.2 to 1.2.3, which url 2.5.9 requires. Nothing else moves (`cargo update -p url
+--precise 2.5.9`).
+
+Unlike quinn-udp in 0.16.6, url is compiled into anna, through reqwest and tower-http. Neither
+anna's own code nor those two crates call `Url::origin()` (searched in their sources), so no path
+to the overflow was found in released binaries; this was read, not exercised. The three allowed
+warnings (chrono unmaintained, chacha20 and clipboard-win yanked) remain allowed.
+
 ## 0.16.6 - Advance quinn-udp to 0.5.16 so the install-time audit passes again
 
 `./install.sh` runs `cargo audit` and stops on any finding (f165). RUSTSEC-2026-0538 (receive

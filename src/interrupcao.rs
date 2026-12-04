@@ -12,7 +12,8 @@
 //! command. The agent loop then closes the turn with a valid history (see `agent::run_turn`).
 //!
 //! The same reader takes `{"type":"credential"}` lines (0.16.0): a new gateway key, applied at
-//! once — see `credencial`.
+//! once — see `credencial`. And `{"type":"approval"}` lines (0.17.0): the host's approval level,
+//! applied at once too — see `nivel`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -111,6 +112,13 @@ fn host() -> &'static Mutex<Receiver<String>> {
                 // or echo it (`credencial`).
                 if let Some(chave) = valor.as_ref().and_then(crate::credencial::da_linha) {
                     crate::credencial::trocar(chave);
+                    continue;
+                }
+                // The host's approval level (0.17.0), also applied here and never queued: a gate
+                // decided after this line was read must already see it, even mid-turn, and a gate
+                // waiting on the queue must not take it for its answer.
+                if let Some(n) = valor.as_ref().and_then(crate::nivel::da_linha) {
+                    crate::nivel::definir(n);
                     continue;
                 }
                 let tipo = valor.and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string));

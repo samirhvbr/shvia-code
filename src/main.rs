@@ -8,6 +8,7 @@
 
 mod agent;
 mod api;
+mod catastrofe;
 mod checkpoint;
 mod config;
 mod credencial;
@@ -20,6 +21,7 @@ mod interrupcao;
 mod json;
 mod memory;
 mod menu;
+mod nivel;
 mod orquestrador;
 mod papel;
 mod plano;
@@ -278,6 +280,10 @@ fn main() -> anyhow::Result<()> {
                             .and_then(|x| x.as_array())
                             .map(|a| a.iter().filter_map(|i| i.as_str()).map(str::to_string).collect())
                             .unwrap_or_default();
+                        // `plano: true`: the ShvIA Code page marks every turn of its Plan level, where it
+                        // refuses every write and command. The session «Sempre» must not let one through
+                        // without asking it (0.16.9).
+                        fe.turno_de_plano(v.get("plano").and_then(|x| x.as_bool()).unwrap_or(false));
                         run_json_turn(&rt, &cfg, &mut messages, &project, &mut fe, &mut telemetry, runner.as_mut(), text, images);
                     }
                     Some("exit") => break,

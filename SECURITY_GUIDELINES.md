@@ -19,7 +19,13 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    classified destructive commands. Session approval (`t`) is per tool name: on a `bash`
    card it covers every later confirm-class shell command until `anna` exits, not only the
    command shown. The destructive classifier misses some spellings, which then fall to
-   confirm and so under `t` ([tools](docs/ferramentas.md#bash--gate-auto-p-allowlist--confirm-p-resto--always-p-destrutivo)). Terminal `-p`
+   confirm and so under `t` ([tools](docs/ferramentas.md#bash--gate-auto-p-allowlist--confirm-p-resto--always-p-destrutivo)).
+   Since 0.16.9 session approval never covers a command on the catastrophic short list
+   (`src/catastrofe.rs`, the ShvIA page's Approval Full floor) nor any request of an NDJSON
+   Plan turn: those reach the person or the host, with their policy unchanged. Since 0.17.0 an
+   NDJSON host's session approval applies only while the host has told `anna` its level is
+   `edit`; at any other level, or with no level told, every confirm request reaches the host
+   ([embedding](docs/embedding.md#what-a-session-always-covers-0169-0170)). Terminal `-p`
    refuses confirmation gates, but automatic builds/tests can run project code and have
    side effects. JSON one-shot can still request/receive host approval. There is no yolo
    flag. These are classification/approval controls, not a sandbox or a guarantee that

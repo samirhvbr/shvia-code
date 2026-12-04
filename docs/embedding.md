@@ -43,9 +43,10 @@ Tudo é **uma linha JSON por mensagem** (NDJSON), nos dois sentidos.
 
 | Linha | Quando |
 |-------|--------|
-| `{"type":"user","text":"...","images":["BASE64"]}` | starts a persistent turn; `images` is optional, pure base64 without a data URL prefix |
+| `{"type":"user","text":"...","images":["BASE64"],"plano":true}` | starts a persistent turn; `images` is optional, pure base64 without a data URL prefix. `plano: true` (0.16.9+, optional) marks a Plan turn, where the host refuses every write and command: no session `always` applies during it, so each `confirm` request reaches the host |
 | `{"type":"exit"}` | encerra o motor (0.14.0+: also stops the turn in progress first) |
 | `{"type":"cancel"}` | **stops the turn in progress** (0.14.0+): the stream is dropped, a running `bash` is killed with its process group, a pending gate is refused, and every tool call not yet run gets a `RECUSADO` result; then `interrupted`, `usage`, `turn_done`. Also stops a `user` turn already queued; ignored when nothing is running or queued |
+| `{"type":"approval","level":"manual"\|"edit"\|"auto"\|"full"\|"plan"}` | **the host's approval level** (0.17.0+), at any time: at spawn, when the host takes a session back, on every change. Applied by the stdin reader at once and never queued. A remembered decision `always` applies only while the level is `edit`; an unknown level counts as none. See [what a session `always` covers](#what-a-session-always-covers-0169-0170) |
 | `{"type":"credential","api_key":"…"}` | **replaces the gateway key** (0.16.0+), at any time: between turns, during a turn, while a gate waits. The next request uses it. The line is applied by the stdin reader and never queued, logged or echoed; a blank key is ignored. See the credential handshake below |
 | `{"id":"…","decision":"approve"\|"always"\|"reject"}` | **resposta a um `gate_request`**. Since 0.15.8 a decision whose `id` is another gate's is ignored with a `warn` (a late answer to a gate a `cancel` already closed must not decide the next one); a decision without `id` is still taken, for older hosts — send the `id` |
 | `{"id":"…","decision":"continue"\|"stop","message":"…"}` | **answer to a `stop_request`** (engines that hold a turn open — see the handshake below; `anna` never asks) |
@@ -58,7 +59,7 @@ Tudo é **uma linha JSON por mensagem** (NDJSON), nos dois sentidos.
 | `text` | `delta` | pedaço da resposta (streaming) |
 | `tool_call` | `id`, `name`, `arguments` | a Anna vai usar uma ferramenta |
 | `tool_result` | `id`, `name`, `bytes`, `content` | resultado da ferramenta (já executada) — local runner only; with `--tools host` the engine does not echo the result the host returned. `content` is what the model receives, including the notes `anna` appends (stall guard, subfolder instructions) |
-| `gate_request` | `id`, `scope`, `policy`, `preview` | **pede aprovação** — o motor BLOQUEIA até a decisão (`id` = o `tool_call.id`, casa com o `tool_result`) |
+| `gate_request` | `id`, `scope`, `policy`, `preview`, `catastrophic`? | **pede aprovação** — o motor BLOQUEIA até a decisão (`id` = o `tool_call.id`, casa com o `tool_result`). `catastrophic` (0.16.9+) is present only for a shell command on the catastrophic short list: `{"action":"root"\|"home"\|"system"\|"app"\|"format"\|"disk"\|"fork_bomb","target":"…"\|null}`. It is informational; the `policy` is the same as without it |
 | `usage` | `tokens`, `cost`, `estimated` | cumulative telemetry since this process started, not a per-turn delta |
 | `turn_done` | — | turno terminou; pode mandar o próximo `user` |
 | `credential_expired` | — | (0.16.0+) the gateway refused the key with 401, before any model ran. The engine waits up to 60 s for a `credential` line, then sends the same request again with it; with no answer, or with a second 401, the turn ends with `error` as before. The event carries no key |
@@ -115,6 +116,67 @@ anna → {"type":"tool_result","id":"call_1","name":"edit_file","bytes":43,"cont
 Se o stdin fechar com um `gate_request` pendente, o motor **nega** (seguro). A
 `{"type":"exit"}` or a `cancel` while a gate waits also refuses it. Lines without a
 `decision` are ignored while the gate waits.
+
+### What a session `always` covers (0.16.9, 0.17.0)
+
+Two different things are called "always", and a host must not confuse them:
+
+- **`policy: "always"`** on a `gate_request` is the ENGINE saying "ask every time" (destructive
+  commands, instruction files). A decision `always` there is a refusal.
+- **The decision `always`** is the PERSON's «Sempre» on a `confirm` request. `anna` remembers it per
+  `scope` (tool name) until the process exits. On a `bash` card it covers later confirm-class shell
+  commands, not only the one shown.
+
+**Since 0.17.0 a remembered decision applies only while the host's level is `edit`.** The host
+tells its level with `{"type":"approval","level":"manual"|"edit"|"auto"|"full"|"plan"}`. The stdin
+reader applies it at once and never queues it, like a `credential` line: a request decided after the
+line was read already sees it, even in the middle of a turn, and a gate that is waiting does not take
+it for its answer (the gate keeps waiting for a `decision`). While the level is `edit`, a later
+`confirm` request of a remembered scope sends no `gate_request` and runs. At any other level, and in
+a process that was never told a level or was told one it does not know, it goes to the host as a
+normal `gate_request`; the host decides it by its own rules. The remembered decision is kept, so a
+return to `edit` in the same process reuses it. Another process (another session, another project)
+starts with nothing remembered.
+
+Even under `edit`, two kinds of `confirm` request always reach the host, **with their policy
+unchanged** (0.16.9):
+
+1. **A shell command on the catastrophic short list** — the list the ShvIA Web Code page asks the
+   person about in Approval Full (`src/catastrofe.rs`, ported from the page's `acaoCatastrofica`):
+   a recursive delete of `/`, of the home folder or of a system folder, a delete of the ShvIA app or
+   its data, formatting a disk, writing onto a raw disk device, a fork bomb. The request carries
+   `catastrophic` with the action and target.
+2. **Every request of a Plan turn** (`plano: true` on the `user` line).
+
+**When a host sends the level.** The ShvIA Code page (SHVIA-WEB, `informarNivelAoMotor` in
+`public/js/code-mode.js`) sends it to an `anna` session it spawned or took back: right after the
+spawn and before the first `user` line; when it takes a session back (a project coming back on screen,
+the sessions a reload finds alive); and on every change of the level. A parked session is told its own
+level, the one it decides with off screen. SHVIA-DESKTOP forwards the line to stdin like any other
+(`code_bridge/sessao.rs` `send`); nothing changed there.
+
+**Why.** The engine used to be told no level: the Desktop spawns `anna --json --tools local`, and the
+page's select sends nothing when it changes. Measured on 04/12/2026 with `tests/full_confirmation.rs`:
+until 0.16.9 a «Sempre» given in Edit on `make build` made `cp disk.img /dev/sdb` run later in Full
+**without any `gate_request`** (fixed in 0.16.9), and until 0.17.0, with the page moved to Manual, the
+remembered `make lint` ran without a card although Manual asks before everything (and Auto ran
+`make deploy`). The policy of a catastrophic request stays `confirm` on purpose — a request marked
+`always` is treated as destructive by the page at every level, and the owner decided (03–04/12/2026)
+that the floor is Full's alone; Manual, Edit and Auto keep their own rules for it.
+
+**Hosts and engine versions.**
+
+| Host | Engine | What happens to a remembered «Sempre» |
+|---|---|---|
+| Sends the level (the page since the companion SHVIA-WEB change) | 0.17.0+ | Applies only while the level is `edit`; reused on a return to Edit. |
+| Sends the level | 0.16.9 and older | The line is ignored (the main loop skips unknown types; a waiting gate skips lines without a `decision`). The «Sempre» applies at every level, as before: the gap this version closes. 0.16.9 still sends catastrophic requests and Plan turns to the host. |
+| Sends no level (an older page, SShvTerm, a CI script) | 0.17.0+ | Never applied: every `confirm` request reaches the host, which may show its card again after a «Sempre». More questions, nothing runs unasked. |
+| SHVIA-WORKSPACE (`codeSessions.ts` `linhaDaPaginaValida`) | any | Its relay accepts only turns, steers and decisions, so the level line never arrives: as the row above. The page does not send it to a Workspace project. |
+| The terminal (REPL, `-p`) | any | Unchanged: `t` ("tudo nesta sessão") is remembered for the process; the terminal has no levels. |
+
+**Order.** The level is applied when the reader reads it. A request the engine decided before that
+moment used the level it had; the page sends the line in the same handler that changes the level,
+before anything else it sends.
 
 ### The credential handshake (0.16.0)
 

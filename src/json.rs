@@ -8,6 +8,7 @@ use crate::diff;
 use crate::frontend::Frontend;
 use crate::gate::{Policy, Preview};
 use crate::interrupcao;
+use crate::nivel;
 use crate::telemetry::Telemetry;
 use crate::types::{Event, ToolCall};
 use serde_json::{json, Value};
@@ -18,6 +19,9 @@ use std::io::{self, Write};
 pub struct JsonSink {
     /// Escopos liberados por "sempre nesta sessão" (decision=always).
     allowed: HashSet<String>,
+    /// The turn in progress came with `plano: true` (the page's Plan level): no session «Sempre»
+    /// applies to it, so every write and command reaches the host, which refuses it.
+    plano: bool,
     /// `--json -p`: o processo termina após um turno, sem sessão para retomar —
     /// muda o conselho do `aviso_teto` (não existe "continua" possível).
     single_shot: bool,
@@ -26,6 +30,11 @@ pub struct JsonSink {
 impl JsonSink {
     pub fn new(single_shot: bool) -> Self {
         Self { single_shot, ..Self::default() }
+    }
+
+    /// Marks the next turn as a Plan turn (`{"type":"user","plano":true}`) or not.
+    pub fn turno_de_plano(&mut self, plano: bool) {
+        self.plano = plano;
     }
 
     fn emit(&self, v: Value) {
@@ -122,16 +131,32 @@ impl Frontend for JsonSink {
         if policy == Policy::Auto {
             return true;
         }
-        if policy == Policy::Confirm && self.allowed.contains(scope) {
+        // The person's «Sempre» covers a later `confirm` request of the scope only while the host's
+        // level is Edit, the one level that offers it (0.17.0, `nivel`): after Manual, Auto, Full or
+        // Plan is told, or before any level is, the request goes to the host, which decides it by its
+        // own level. The decision stays remembered, so back in Edit it applies again. Even in Edit two
+        // kinds go to the host with their policy unchanged (0.16.9): an action on the catastrophic
+        // short list, and any request of a Plan turn (`plano: true`).
+        let catastrofe = preview.catastrofe();
+        if policy == Policy::Confirm
+            && nivel::sempre_vale()
+            && self.allowed.contains(scope)
+            && catastrofe.is_none()
+            && !self.plano
+        {
             return true;
         }
-        self.emit(json!({
+        let mut pedido = json!({
             "type": "gate_request",
             "id": id,
             "scope": scope,
             "policy": policy.as_str(),
             "preview": preview_json(preview),
-        }));
+        });
+        if let Some(c) = &catastrofe {
+            pedido["catastrophic"] = c.json();
+        }
+        self.emit(pedido);
         // Bloqueia até chegar a decisão do host no stdin:
         //   {"decision":"approve"|"always"|"reject"}
         // Robustez: linhas em branco ou sem "decision" (ex.: um {"type":"user"} que

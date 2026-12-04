@@ -3,6 +3,57 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.17.0 - Apply a remembered «Sempre» only while the host says its approval level is Edit
+
+The ShvIA Code page offers «Sempre» only in Edit, and the owner's rule is that it holds while Edit is
+on: leaving Edit, the selected level decides; back in Edit, in the same session and project, it may
+be reused. `anna` remembered it for the whole process and was never told the level, so after Edit →
+Manual the remembered `make lint` ran with no card (measured on 0.16.9 with the real `anna`, one
+process, a simulated host answering as the page does and a fake executor: run 2, step `m1`, one
+execution where the card should have waited).
+
+- New host line `{"type":"approval","level":"manual"|"edit"|"auto"|"full"|"plan"}` (`src/nivel.rs`),
+  applied by the stdin reader at once and never queued, like `credential`: a request decided after it
+  sees it, and a waiting gate does not take it for its answer.
+- A remembered decision `always` applies only while the told level is `edit`. It is kept, so a return
+  to Edit reuses it. With no level told (an older page, the Workspace relay, SShvTerm), or an unknown
+  one, every `confirm` request goes to the host. The catastrophic short list and Plan turns still
+  always reach the host (0.16.9).
+- `tests/full_confirmation.rs` gains three runs: Edit → Manual → Auto → Full → Plan → Edit in one
+  process, with level switches and stale decisions while a request waits; another session in another
+  project; and a host that never tells a level. Run 2 fails on 0.16.9 at `m1` and passes here.
+  `FULL_CONFIRMATION_RUN=<n>` runs one of them.
+- docs/embedding.md documents the line, when the page sends it, and what each combination of host
+  and engine version does; ADR-006.
+
+## 0.16.9 - Never let a session «Sempre» release an action on the catastrophic short list
+
+A «Sempre» (decision `always`) given in Edit on an ordinary command released every later
+`confirm` command of the same tool for the rest of the process, without a `gate_request`. The
+ShvIA Code page decides its levels itself and never tells the engine which one is on, so after
+the page moved to Approval Full the catastrophic floor it applies (ask the person, on that
+request's own card) never saw the request. Measured on 0.16.8 with the real `anna`, one process
+and one session, a simulated host answering as the page does, and a fake executor:
+`cp disk.img /dev/sdzz9` ran three times in Full with no card, and in a Plan turn the remembered
+`make lint` ran although the page refuses every command there.
+
+- `src/catastrofe.rs` ports the page's short list (`acaoCatastrofica`): recursive delete of `/`,
+  of the home folder or of a system folder, delete of the ShvIA app, formatting, writing onto a
+  raw disk, fork bomb. A session «Sempre» never covers a command on it; the request goes to the
+  host with its policy unchanged (`confirm`, so Manual, Edit and Auto keep their own rules, as
+  the owner decided) and an informational `catastrophic` field with the action and target. The
+  terminal's `t` follows the same rule.
+- `plano: true` on a `user` line, which the page sends on every Plan turn, suspends the session
+  «Sempre» for that turn, so every write and command reaches the host.
+- `tests/full_confirmation.rs` runs the whole sequence (Edit «Sempre» with its control, Full
+  refuse / approve once / stale and repeated decisions, ordinary work in Full, new requests in
+  Manual, Edit and Auto, Plan). It is its own harness: the binary is also the fake `sh` on
+  `anna`'s PATH, so no shell opens. It fails on 0.16.8 and passes here; seven reversions of the
+  fix each fail a test. The port agrees with the page's own function on 145 commands.
+- Known gap, documented in docs/embedding.md and ADR-005: a «Sempre» still outlives the level
+  it was given in (after Edit, Manual ran `make lint` without a card), which needs the host to
+  tell `anna` its level.
+
 ## 0.16.8 - Replace chrono with jiff so cargo deny passes with an empty ignore list
 
 RUSTSEC-2026-0543 (chrono is unmaintained) reached the advisory database on 17/11/2026, and from

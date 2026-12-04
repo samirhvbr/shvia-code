@@ -8,6 +8,7 @@ use crate::diff;
 use crate::frontend::Frontend;
 use crate::gate::{Policy, Preview};
 use crate::interrupcao;
+use crate::nivel;
 use crate::telemetry::Telemetry;
 use crate::types::{Event, ToolCall};
 use serde_json::{json, Value};
@@ -130,14 +131,19 @@ impl Frontend for JsonSink {
         if policy == Policy::Auto {
             return true;
         }
-        // The person's «Sempre» covers a later `confirm` request of the scope, with two exceptions
-        // that go to the host with their policy unchanged (0.16.9). An action on the catastrophic
-        // short list: the host decides it at ITS level, which this process is never told (in Approval
-        // Full the ShvIA page asks the person on that request's card; Manual, Edit and Auto keep their
-        // own rules). Until 0.16.9 a «Sempre» on `make build` in Edit let `cp disk.img /dev/sdb` run in
-        // Full without a card. And a Plan turn, where the page refuses every write and command.
+        // The person's «Sempre» covers a later `confirm` request of the scope only while the host's
+        // level is Edit, the one level that offers it (0.17.0, `nivel`): after Manual, Auto, Full or
+        // Plan is told, or before any level is, the request goes to the host, which decides it by its
+        // own level. The decision stays remembered, so back in Edit it applies again. Even in Edit two
+        // kinds go to the host with their policy unchanged (0.16.9): an action on the catastrophic
+        // short list, and any request of a Plan turn (`plano: true`).
         let catastrofe = preview.catastrofe();
-        if policy == Policy::Confirm && self.allowed.contains(scope) && catastrofe.is_none() && !self.plano {
+        if policy == Policy::Confirm
+            && nivel::sempre_vale()
+            && self.allowed.contains(scope)
+            && catastrofe.is_none()
+            && !self.plano
+        {
             return true;
         }
         let mut pedido = json!({

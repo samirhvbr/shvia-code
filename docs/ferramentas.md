@@ -30,10 +30,12 @@ Menu keys: arrows (or `j`/`k`, Tab) and Enter, the item number, or its letter (`
 every later `edit_file`, and on one `bash` card it covers every later confirm-class shell
 command, until `anna` exits. `/clear` does not reset it. Granting `edit_file` does not grant
 `bash`. An NDJSON host's `always` works the same way, and later confirm-class calls of that
-tool then send no `gate_request` and no preview. Since 0.16.9 neither covers a shell command on
-the catastrophic short list (`src/catastrofe.rs`: deleting `/`, the home folder, a system folder
-or the ShvIA app; formatting; writing onto a raw disk; a fork bomb), which asks again with its
-policy unchanged, nor any request of an NDJSON Plan turn ([embedding](embedding.md#what-a-session-always-covers-0169)).
+tool then send no `gate_request` and no preview, but since 0.17.0 only while the host's level is
+`edit` ([embedding](embedding.md#what-a-session-always-covers-0169-0170)): at any other level, or
+when the host never told one, the request goes to the host. Since 0.16.9 neither covers a shell
+command on the catastrophic short list (`src/catastrofe.rs`: deleting `/`, the home folder, a system
+folder or the ShvIA app; formatting; writing onto a raw disk; a fork bomb), which asks again with its
+policy unchanged, nor any request of an NDJSON Plan turn.
 **Não existe `--yolo` no v1.**
 
 ## 2. As ferramentas

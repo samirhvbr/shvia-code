@@ -21,6 +21,7 @@ mod interrupcao;
 mod json;
 mod memory;
 mod menu;
+mod nivel;
 mod orquestrador;
 mod papel;
 mod plano;

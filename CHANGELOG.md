@@ -3,6 +3,34 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.16.9 - Never let a session «Sempre» release an action on the catastrophic short list
+
+A «Sempre» (decision `always`) given in Edit on an ordinary command released every later
+`confirm` command of the same tool for the rest of the process, without a `gate_request`. The
+ShvIA Code page decides its levels itself and never tells the engine which one is on, so after
+the page moved to Approval Full the catastrophic floor it applies (ask the person, on that
+request's own card) never saw the request. Measured on 0.16.8 with the real `anna`, one process
+and one session, a simulated host answering as the page does, and a fake executor:
+`cp disk.img /dev/sdzz9` ran three times in Full with no card, and in a Plan turn the remembered
+`make lint` ran although the page refuses every command there.
+
+- `src/catastrofe.rs` ports the page's short list (`acaoCatastrofica`): recursive delete of `/`,
+  of the home folder or of a system folder, delete of the ShvIA app, formatting, writing onto a
+  raw disk, fork bomb. A session «Sempre» never covers a command on it; the request goes to the
+  host with its policy unchanged (`confirm`, so Manual, Edit and Auto keep their own rules, as
+  the owner decided) and an informational `catastrophic` field with the action and target. The
+  terminal's `t` follows the same rule.
+- `plano: true` on a `user` line, which the page sends on every Plan turn, suspends the session
+  «Sempre» for that turn, so every write and command reaches the host.
+- `tests/full_confirmation.rs` runs the whole sequence (Edit «Sempre» with its control, Full
+  refuse / approve once / stale and repeated decisions, ordinary work in Full, new requests in
+  Manual, Edit and Auto, Plan). It is its own harness: the binary is also the fake `sh` on
+  `anna`'s PATH, so no shell opens. It fails on 0.16.8 and passes here; seven reversions of the
+  fix each fail a test. The port agrees with the page's own function on 145 commands.
+- Known gap, documented in docs/embedding.md and ADR-005: a «Sempre» still outlives the level
+  it was given in (after Edit, Manual ran `make lint` without a card), which needs the host to
+  tell `anna` its level.
+
 ## 0.16.8 - Replace chrono with jiff so cargo deny passes with an empty ignore list
 
 RUSTSEC-2026-0543 (chrono is unmaintained) reached the advisory database on 17/11/2026, and from

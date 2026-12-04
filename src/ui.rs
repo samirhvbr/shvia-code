@@ -148,7 +148,8 @@ impl Ui {
     fn decide(&mut self, policy: Policy, scope: &str, preview: &Preview) -> bool {
         match policy {
             Policy::Auto => true,
-            Policy::Confirm if self.allowed.contains(scope) => {
+            // `t` does not cover an action on the catastrophic short list (0.16.9): it asks again.
+            Policy::Confirm if self.allowed.contains(scope) && preview.catastrofe().is_none() => {
                 // "Tudo nesta sessão" dispensa a pergunta, não a vista: o que vai ser gravado
                 // continua na tela.
                 self.render_preview(preview);
@@ -365,6 +366,22 @@ mod tests_perguntas {
         assert_eq!(question_for("git_commit", false), "Criar este commit?");
         assert_eq!(question_for("bash", false), "Executar este comando?");
         assert!(question_for("bash", true).starts_with("Ação destrutiva"));
+    }
+}
+
+#[cfg(test)]
+mod tests_sempre {
+    use super::*;
+
+    /// `t` on one `bash` card covers later ordinary commands, never one on the catastrophic short list
+    /// (0.16.9): that one asks again, and without a person (`-p`) it is refused.
+    #[test]
+    fn session_approval_never_covers_a_catastrophic_command() {
+        let mut ui = Ui { non_interactive: true, ..Ui::allowing(&["bash"]) };
+        let comum = Preview::Command { command: "make lint", why: "" };
+        let catastrofica = Preview::Command { command: "cp disk.img /dev/sdb", why: "" };
+        assert!(ui.decide(Policy::Confirm, "bash", &comum));
+        assert!(!ui.decide(Policy::Confirm, "bash", &catastrofica));
     }
 }
 

@@ -18,6 +18,9 @@ use std::io::{self, Write};
 pub struct JsonSink {
     /// Escopos liberados por "sempre nesta sessão" (decision=always).
     allowed: HashSet<String>,
+    /// The turn in progress came with `plano: true` (the page's Plan level): no session «Sempre»
+    /// applies to it, so every write and command reaches the host, which refuses it.
+    plano: bool,
     /// `--json -p`: o processo termina após um turno, sem sessão para retomar —
     /// muda o conselho do `aviso_teto` (não existe "continua" possível).
     single_shot: bool,
@@ -26,6 +29,11 @@ pub struct JsonSink {
 impl JsonSink {
     pub fn new(single_shot: bool) -> Self {
         Self { single_shot, ..Self::default() }
+    }
+
+    /// Marks the next turn as a Plan turn (`{"type":"user","plano":true}`) or not.
+    pub fn turno_de_plano(&mut self, plano: bool) {
+        self.plano = plano;
     }
 
     fn emit(&self, v: Value) {
@@ -122,16 +130,27 @@ impl Frontend for JsonSink {
         if policy == Policy::Auto {
             return true;
         }
-        if policy == Policy::Confirm && self.allowed.contains(scope) {
+        // The person's «Sempre» covers a later `confirm` request of the scope, with two exceptions
+        // that go to the host with their policy unchanged (0.16.9). An action on the catastrophic
+        // short list: the host decides it at ITS level, which this process is never told (in Approval
+        // Full the ShvIA page asks the person on that request's card; Manual, Edit and Auto keep their
+        // own rules). Until 0.16.9 a «Sempre» on `make build` in Edit let `cp disk.img /dev/sdb` run in
+        // Full without a card. And a Plan turn, where the page refuses every write and command.
+        let catastrofe = preview.catastrofe();
+        if policy == Policy::Confirm && self.allowed.contains(scope) && catastrofe.is_none() && !self.plano {
             return true;
         }
-        self.emit(json!({
+        let mut pedido = json!({
             "type": "gate_request",
             "id": id,
             "scope": scope,
             "policy": policy.as_str(),
             "preview": preview_json(preview),
-        }));
+        });
+        if let Some(c) = &catastrofe {
+            pedido["catastrophic"] = c.json();
+        }
+        self.emit(pedido);
         // Bloqueia até chegar a decisão do host no stdin:
         //   {"decision":"approve"|"always"|"reject"}
         // Robustez: linhas em branco ou sem "decision" (ex.: um {"type":"user"} que

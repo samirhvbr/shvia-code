@@ -43,7 +43,7 @@ Tudo é **uma linha JSON por mensagem** (NDJSON), nos dois sentidos.
 
 | Linha | Quando |
 |-------|--------|
-| `{"type":"user","text":"...","images":["BASE64"]}` | starts a persistent turn; `images` is optional, pure base64 without a data URL prefix |
+| `{"type":"user","text":"...","images":["BASE64"],"plano":true}` | starts a persistent turn; `images` is optional, pure base64 without a data URL prefix. `plano: true` (0.16.9+, optional) marks a Plan turn, where the host refuses every write and command: no session `always` applies during it, so each `confirm` request reaches the host |
 | `{"type":"exit"}` | encerra o motor (0.14.0+: also stops the turn in progress first) |
 | `{"type":"cancel"}` | **stops the turn in progress** (0.14.0+): the stream is dropped, a running `bash` is killed with its process group, a pending gate is refused, and every tool call not yet run gets a `RECUSADO` result; then `interrupted`, `usage`, `turn_done`. Also stops a `user` turn already queued; ignored when nothing is running or queued |
 | `{"type":"credential","api_key":"…"}` | **replaces the gateway key** (0.16.0+), at any time: between turns, during a turn, while a gate waits. The next request uses it. The line is applied by the stdin reader and never queued, logged or echoed; a blank key is ignored. See the credential handshake below |
@@ -58,7 +58,7 @@ Tudo é **uma linha JSON por mensagem** (NDJSON), nos dois sentidos.
 | `text` | `delta` | pedaço da resposta (streaming) |
 | `tool_call` | `id`, `name`, `arguments` | a Anna vai usar uma ferramenta |
 | `tool_result` | `id`, `name`, `bytes`, `content` | resultado da ferramenta (já executada) — local runner only; with `--tools host` the engine does not echo the result the host returned. `content` is what the model receives, including the notes `anna` appends (stall guard, subfolder instructions) |
-| `gate_request` | `id`, `scope`, `policy`, `preview` | **pede aprovação** — o motor BLOQUEIA até a decisão (`id` = o `tool_call.id`, casa com o `tool_result`) |
+| `gate_request` | `id`, `scope`, `policy`, `preview`, `catastrophic`? | **pede aprovação** — o motor BLOQUEIA até a decisão (`id` = o `tool_call.id`, casa com o `tool_result`). `catastrophic` (0.16.9+) is present only for a shell command on the catastrophic short list: `{"action":"root"\|"home"\|"system"\|"app"\|"format"\|"disk"\|"fork_bomb","target":"…"\|null}`. It is informational; the `policy` is the same as without it |
 | `usage` | `tokens`, `cost`, `estimated` | cumulative telemetry since this process started, not a per-turn delta |
 | `turn_done` | — | turno terminou; pode mandar o próximo `user` |
 | `credential_expired` | — | (0.16.0+) the gateway refused the key with 401, before any model ran. The engine waits up to 60 s for a `credential` line, then sends the same request again with it; with no answer, or with a second 401, the turn ends with `error` as before. The event carries no key |
@@ -115,6 +115,47 @@ anna → {"type":"tool_result","id":"call_1","name":"edit_file","bytes":43,"cont
 Se o stdin fechar com um `gate_request` pendente, o motor **nega** (seguro). A
 `{"type":"exit"}` or a `cancel` while a gate waits also refuses it. Lines without a
 `decision` are ignored while the gate waits.
+
+### What a session `always` covers (0.16.9)
+
+Two different things are called "always", and a host must not confuse them:
+
+- **`policy: "always"`** on a `gate_request` is the ENGINE saying "ask every time" (destructive
+  commands, instruction files). A decision `always` there is a refusal.
+- **The decision `always`** is the PERSON's «Sempre» on a `confirm` request. `anna` remembers it per
+  `scope` (tool name) until the process exits: later `confirm` requests of that scope send no
+  `gate_request` and run. On a `bash` card it covers every later confirm-class shell command, not
+  only the one shown.
+
+Since 0.16.9 two kinds of `confirm` request are never covered by it and always reach the host,
+**with their policy unchanged**:
+
+1. **A shell command on the catastrophic short list** — the list the ShvIA Web Code page asks the
+   person about in Approval Full (`src/catastrofe.rs`, ported from the page's `acaoCatastrofica`):
+   a recursive delete of `/`, of the home folder or of a system folder, a delete of the ShvIA app or
+   its data, formatting a disk, writing onto a raw disk device, a fork bomb. The request carries
+   `catastrophic` with the action and target.
+2. **Every request of a Plan turn** (`plano: true` on the `user` line).
+
+**Why.** The engine is never told the host's approval level. SHVIA-DESKTOP spawns
+`anna --json --tools local` with no level, and the page's select changing from Edit to Full sends
+nothing: the page decides each card itself. Until 0.16.9 a «Sempre» given in Edit on `make build`
+made `cp disk.img /dev/sdb` run later in Full **without any `gate_request`**, so the page's Full floor
+(ask the person, on that request's own card, before a catastrophic action) never saw it. In a Plan
+turn the same «Sempre» ran `make lint`, a write the page refuses. Sending these requests to the host
+needs no level signal: the host has the level. The policy stays `confirm` on purpose — a request
+marked `always` is treated as destructive by the page at every level, and the owner decided
+(03–04/12/2026) that the floor is Full's alone; Manual, Edit and Auto keep their own rules for it.
+Proof: `tests/full_confirmation.rs` (one process, one session, the page's answers, a fake executor).
+
+**Known gap: a «Sempre» outlives the level it was given in.** Measured with the same harness on
+04/12/2026: after a «Sempre» on `bash` in Edit, with the page moved to Manual, `make lint` ran without
+a `gate_request`, although Manual asks before everything. The engine cannot tell, because nothing
+tells it the level. The smallest compatible change is a host line, sent at spawn and whenever the
+level changes, e.g. `{"type":"approval","level":"manual"|"edit"|"auto"|"full"}`, after which `anna`
+applies the remembered decisions only while the level is `edit` (the one level where the page offers
+«Sempre»). An older `anna` ignores the line (the main loop skips unknown types, and a waiting gate
+skips lines without a `decision`). It needs a change in SHVIA-WEB too and is not part of 0.16.9.
 
 ### The credential handshake (0.16.0)
 

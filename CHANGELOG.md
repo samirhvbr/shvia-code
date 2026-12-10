@@ -3,6 +3,13 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.16.9 - Advance serde_json to 1.0.157 so the install-time audit passes again
+
+Three serde_json advisories were published while this branch waited: RUSTSEC-2026-0649 (a `RawValue` read from a
+`Map` skipped JSON validation), RUSTSEC-2026-0650 (stack use on crafted input) and RUSTSEC-2026-0659 (a `bool` map key
+could produce a non-UTF-8 error message). cargo-deny refused 1.0.150. `cargo update -p serde_json` moves the lock to
+1.0.157; no other crate moved.
+
 ## 0.16.9 - Find a fork bomb written after a decoy function, as the page does
 
 The port of the page's fork-bomb pattern compared the four names after each non-overlapping match. A decoy such as

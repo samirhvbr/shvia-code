@@ -2,10 +2,20 @@
 //! do preview moram no `Frontend` (CLI = ANSI+stdin; JSON = evento+stdin),
 //! porque quem mostra é quem pergunta. **Não existe modo yolo.**
 
+use crate::catastrofe::{self, Catastrofe};
 use crate::menu::{self, Answer, Item};
 use crate::term;
 use std::io::{self, Write};
 
+/// The engine's classification of one request. Not to be confused with the person's «Sempre»:
+///
+/// - `Policy::Always` is the ENGINE saying "ask every time" (destructive commands, instruction
+///   files): no session approval covers it, and an NDJSON host's `always` decision is a refusal there.
+/// - The person's «Sempre» (`t` in the terminal, decision `always` from an NDJSON host) is an ANSWER
+///   to a `Confirm` request. The frontend remembers it per scope (tool name) for the rest of the
+///   process and lets later `Confirm` requests of that scope through without asking, except an action
+///   on the catastrophic short list ([`Preview::catastrofe`]) and, in an NDJSON Plan turn, any of them
+///   (0.16.9). Those still go to whoever decides, with their policy unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
     /// Read-only, sem efeito colateral → roda sem perguntar.
@@ -31,6 +41,17 @@ pub enum Preview<'a> {
     Diff { path: &'a str, old: &'a str, new: &'a str },
     Command { command: &'a str, why: &'a str },
     Commit { stat: &'a str, message: &'a str },
+}
+
+impl Preview<'_> {
+    /// Is this request on the catastrophic short list (`catastrofe`)? Only a shell command can be:
+    /// a file write is confined to the project by the guard.
+    pub fn catastrofe(&self) -> Option<Catastrofe> {
+        match self {
+            Preview::Command { command, .. } => catastrofe::do_comando(command),
+            _ => None,
+        }
+    }
 }
 
 /// Prompt de 1 caractere no stdin (usado pelo frontend CLI).

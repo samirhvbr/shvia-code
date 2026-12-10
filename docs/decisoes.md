@@ -169,3 +169,30 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 - **Consequences:** four deliveries, one subject each — the base (0.12.3), the turn's output
   (0.12.4), diff and approval (0.12.5), markdown (0.12.6). The ruler `arvore_da_doc_bate_com_src`
   requires every new `src/*.rs` to be in `arquitetura-cli.md` §2.
+
+## ADR-005 — A session «Sempre» never covers the catastrophic short list, and the policy is not promoted
+
+- **Data:** 04/12/2026 · **Status:** Proposto (0.16.9, PR for review)
+- **Context:** the ShvIA Web Code page has an Approval Full level that approves ordinary work by
+  itself and, since 03/12/2026, asks the person before a short list of catastrophic actions, on
+  that request's own card (SHVIA-WEB `acaoCatastrofica`). The page decides every card; `anna` only
+  sends `gate_request`. But `anna` remembers the person's «Sempre» (decision `always`) per tool
+  name, and a remembered `bash` released every later `confirm` command without a `gate_request`.
+  Measured on 04/12/2026 with `tests/full_confirmation.rs` on 0.16.8: after a «Sempre» on
+  `make build` in Edit, `cp disk.img /dev/sdzz9` ran three times in Full with no card, and in a
+  Plan turn `make lint` ran although the page refuses every command there. The engine is never told
+  the level (the Desktop spawns `anna --json --tools local`; a select change sends nothing).
+- **Decision 1 — `anna` carries the page's list and never lets a session «Sempre» cover it.** The
+  request goes to the host, which knows the level. No level signal is needed for this.
+- **Decision 2 — the policy is not promoted to `Policy::Always`.** `Policy::Always` is the engine's
+  "ask every time", and the page treats a request marked `always` as destructive at every level.
+  The owner decided (03–04/12/2026) that the catastrophic floor belongs to Full alone: Manual, Edit
+  and Auto keep their own rules for it. So the request stays `confirm` and gains an informational
+  `catastrophic` field.
+- **Decision 3 — `plano: true` on the `user` line suspends the session «Sempre» for that turn.**
+  The page already sends it on every Plan turn; `anna` ignored it.
+- **Consequences:** two copies of one list, kept equal by hand (the page's and `src/catastrofe.rs`);
+  on 04/12/2026 the two agreed on 145 commands (111 on the list), compared by running the page's
+  function itself. A change to the page's list is a change here. The terminal's `t` follows the
+  same rule. Left open: a «Sempre» still outlives the level it was given in (measured: Manual after
+  Edit), which needs the host to tell `anna` its level — proposed in docs/embedding.md, not done.

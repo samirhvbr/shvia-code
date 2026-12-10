@@ -3,6 +3,13 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.16.9 - Find a fork bomb written after a decoy function, as the page does
+
+The port of the page's fork-bomb pattern compared the four names after each non-overlapping match. A decoy such as
+`x(){ y|z& };` matched with unequal names and swallowed the next function's name, so `x(){ y|z& };f(){ f|f& };f`
+was not on the catastrophic list while the page's back-reference found it. The search now restarts one character
+after each match's start, so every position is tried. The page's fixtures gain this case.
+
 ## 0.16.9 - Never let a session «Sempre» release an action on the catastrophic short list
 
 A «Sempre» (decision `always`) given in Edit on an ordinary command released every later

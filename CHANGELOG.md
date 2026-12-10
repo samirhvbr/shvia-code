@@ -3,6 +3,12 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.17.0 - Bring master at 0.16.9 into the host approval level branch
+
+#32 landed on master as 0.16.9 with two more commits after this branch was cut: the fork bomb after a decoy
+function, and serde_json 1.0.157 for three new advisories. Only `CHANGELOG.md` conflicted: this branch's 0.17.0
+entries sit above master's 0.16.9 entries, which are unchanged. The version stays 0.17.0.
+
 ## 0.17.0 - Apply a remembered «Sempre» only while the host says its approval level is Edit
 
 The ShvIA Code page offers «Sempre» only in Edit, and the owner's rule is that it holds while Edit is
@@ -25,6 +31,20 @@ execution where the card should have waited).
   `FULL_CONFIRMATION_RUN=<n>` runs one of them.
 - docs/embedding.md documents the line, when the page sends it, and what each combination of host
   and engine version does; ADR-006.
+
+## 0.16.9 - Advance serde_json to 1.0.157 so the install-time audit passes again
+
+Three serde_json advisories were published while this branch waited: RUSTSEC-2026-0649 (a `RawValue` read from a
+`Map` skipped JSON validation), RUSTSEC-2026-0650 (stack use on crafted input) and RUSTSEC-2026-0659 (a `bool` map key
+could produce a non-UTF-8 error message). cargo-deny refused 1.0.150. `cargo update -p serde_json` moves the lock to
+1.0.157; no other crate moved.
+
+## 0.16.9 - Find a fork bomb written after a decoy function, as the page does
+
+The port of the page's fork-bomb pattern compared the four names after each non-overlapping match. A decoy such as
+`x(){ y|z& };` matched with unequal names and swallowed the next function's name, so `x(){ y|z& };f(){ f|f& };f`
+was not on the catastrophic list while the page's back-reference found it. The search now restarts one character
+after each match's start, so every position is tried. The page's fixtures gain this case.
 
 ## 0.16.9 - Never let a session «Sempre» release an action on the catastrophic short list
 
@@ -560,7 +580,6 @@ Tests: `grep_respeita_a_denylist`, `link_simbolico_nao_fura_o_confinamento_nem_a
 and `glob_sem_aspas_nao_e_automatico`. Docs: `docs/ferramentas.md`, `SECURITY_GUIDELINES.md`. Opened
 as 0.13.6 on 27/10/2026; renumbered to 0.13.9 on 31/10, after master used 0.13.5 to 0.13.7 and #13
 took 0.13.8.
-
 
 ## 0.13.8 - Preserve final assistant answers in conversation history
 
@@ -1161,7 +1180,6 @@ one subject per commit, and a large delivery is split into blocks grouped by
 subject. Being a delimited block rather than per-repo prose is the point — the
 COMMITTER rollout put bespoke wording into 42 files and left no mechanical way
 to find and replace it when the decision behind it was reversed.
-
 
 ## 0.11.15 - `bash` gets a time ceiling, destructive is read by token, and the config's 0600 stops being a promise
 

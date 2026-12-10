@@ -380,10 +380,18 @@ fn fork_bomb(c: &str) -> bool {
         &R,
         r"(?:^|[^\w])([A-Za-z_:][\w:]*)\s*\(\s*\)\s*\{\s*([A-Za-z_:][\w:]*)\s*\|\s*([A-Za-z_:][\w:]*)\s*&\s*\}\s*;?\s*([A-Za-z_:][\w:]*)",
     );
-    r.captures_iter(c).any(|m| {
-        let n = &m[1];
-        n == &m[2] && n == &m[3] && n == &m[4]
-    })
+    // Every start position is tried, not only non-overlapping matches: a decoy such as `x(){ y|z& };` matches with
+    // unequal names and would otherwise swallow the next function's name as its 4th group, hiding the real bomb
+    // after it. The page's back-reference backtracks into it; this loop does the same by moving one character on.
+    let mut inicio = 0;
+    while let Some(m) = r.captures_at(c, inicio) {
+        if m[1] == m[2] && m[1] == m[3] && m[1] == m[4] {
+            return true;
+        }
+        let i = m.get(0).map_or(c.len(), |g| g.start());
+        inicio = i + c[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
 }
 
 fn da_linha(c: &str, prof: u8) -> Option<Catastrofe> {
@@ -441,6 +449,8 @@ mod tests {
             (":(){ :|:& };:", "fork_bomb", None),
             (":() { :|:& };:", "fork_bomb", None),
             ("bomb(){ bomb|bomb& };bomb", "fork_bomb", None),
+            // A decoy function before the real bomb: the match must restart inside the decoy, not after it.
+            ("x(){ y|z& };f(){ f|f& };f", "fork_bomb", None),
             ("bash -c 'rm -rf ~'", "home", Some("~")),
             ("sh -c \"cp disk.img /dev/sdb\"", "disk", Some("/dev/sdb")),
             ("eval rm -rf /", "root", Some("/")),

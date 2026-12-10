@@ -38,6 +38,7 @@ src/
   frontend.rs    Frontend trait for rendering and approval decisions.
   gate.rs        Auto/Confirm/Always policy, previews and terminal confirmation helpers.
   catastrofe.rs  The ShvIA page's catastrophic short list; a session approval never covers it (0.16.9).
+  nivel.rs       The NDJSON host's approval level; a remembered «Sempre» applies only under Edit (0.17.0).
   ui.rs          Terminal frontend, previews, tool summaries and interactive decisions.
   json.rs        NDJSON events and stdin approval decisions for external hosts.
   config.rs      OS config path, overrides, role routing, URL guard and key setter.

@@ -3,6 +3,35 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.17.0 - Bring master at 0.16.9 into the host approval level branch
+
+#32 landed on master as 0.16.9 with two more commits after this branch was cut: the fork bomb after a decoy
+function, and serde_json 1.0.157 for three new advisories. Only `CHANGELOG.md` conflicted: this branch's 0.17.0
+entries sit above master's 0.16.9 entries, which are unchanged. The version stays 0.17.0.
+
+## 0.17.0 - Apply a remembered «Sempre» only while the host says its approval level is Edit
+
+The ShvIA Code page offers «Sempre» only in Edit, and the owner's rule is that it holds while Edit is
+on: leaving Edit, the selected level decides; back in Edit, in the same session and project, it may
+be reused. `anna` remembered it for the whole process and was never told the level, so after Edit →
+Manual the remembered `make lint` ran with no card (measured on 0.16.9 with the real `anna`, one
+process, a simulated host answering as the page does and a fake executor: run 2, step `m1`, one
+execution where the card should have waited).
+
+- New host line `{"type":"approval","level":"manual"|"edit"|"auto"|"full"|"plan"}` (`src/nivel.rs`),
+  applied by the stdin reader at once and never queued, like `credential`: a request decided after it
+  sees it, and a waiting gate does not take it for its answer.
+- A remembered decision `always` applies only while the told level is `edit`. It is kept, so a return
+  to Edit reuses it. With no level told (an older page, the Workspace relay, SShvTerm), or an unknown
+  one, every `confirm` request goes to the host. The catastrophic short list and Plan turns still
+  always reach the host (0.16.9).
+- `tests/full_confirmation.rs` gains three runs: Edit → Manual → Auto → Full → Plan → Edit in one
+  process, with level switches and stale decisions while a request waits; another session in another
+  project; and a host that never tells a level. Run 2 fails on 0.16.9 at `m1` and passes here.
+  `FULL_CONFIRMATION_RUN=<n>` runs one of them.
+- docs/embedding.md documents the line, when the page sends it, and what each combination of host
+  and engine version does; ADR-006.
+
 ## 0.16.9 - Advance serde_json to 1.0.157 so the install-time audit passes again
 
 Three serde_json advisories were published while this branch waited: RUSTSEC-2026-0649 (a `RawValue` read from a
@@ -551,7 +580,6 @@ Tests: `grep_respeita_a_denylist`, `link_simbolico_nao_fura_o_confinamento_nem_a
 and `glob_sem_aspas_nao_e_automatico`. Docs: `docs/ferramentas.md`, `SECURITY_GUIDELINES.md`. Opened
 as 0.13.6 on 27/10/2026; renumbered to 0.13.9 on 31/10, after master used 0.13.5 to 0.13.7 and #13
 took 0.13.8.
-
 
 ## 0.13.8 - Preserve final assistant answers in conversation history
 
@@ -1152,7 +1180,6 @@ one subject per commit, and a large delivery is split into blocks grouped by
 subject. Being a delimited block rather than per-repo prose is the point — the
 COMMITTER rollout put bespoke wording into 42 files and left no mechanical way
 to find and replace it when the decision behind it was reversed.
-
 
 ## 0.11.15 - `bash` gets a time ceiling, destructive is read by token, and the config's 0600 stops being a promise
 

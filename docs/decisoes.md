@@ -195,4 +195,29 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   on 04/12/2026 the two agreed on 145 commands (111 on the list), compared by running the page's
   function itself. A change to the page's list is a change here. The terminal's `t` follows the
   same rule. Left open: a «Sempre» still outlives the level it was given in (measured: Manual after
-  Edit), which needs the host to tell `anna` its level — proposed in docs/embedding.md, not done.
+  Edit), which needs the host to tell `anna` its level — closed by ADR-006 (0.17.0).
+
+## ADR-006 — The host tells `anna` its approval level, and a remembered «Sempre» applies only under Edit
+
+- **Data:** 04/12/2026 · **Status:** Proposto (0.17.0, PR for review, with a companion SHVIA-WEB change)
+- **Context:** ADR-005 left a gap open. The ShvIA Code page offers «Sempre» only in Edit, and the
+  owner's product rule (04/12/2026) is that it holds for that scope, session and project **while Edit
+  is on**: leaving Edit, the selected level's policy applies; coming back to Edit in the same session
+  and project, the grant may be reused. `anna` remembered the grant per tool name for the whole
+  process and was never told the level, so after Edit → Manual the remembered `make lint` ran with no
+  card (measured with `tests/full_confirmation.rs` on 0.16.9, run 2, step `m1`).
+- **Decision 1 — a host line, `{"type":"approval","level":…}`,** applied by the stdin reader at once
+  and never queued (as `credential`). The page sends it at spawn, when it takes a session back and on
+  every change. A line, not a spawn flag: the level changes during the process's life, and a flag is
+  fixed at spawn (the same reason ADR-005 gave for not using the runners' `--aprovacao`).
+- **Decision 2 — the grant applies only while the told level is `edit`,** and is kept (not cleared)
+  when the level changes, so a return to Edit reuses it. Clearing it on every switch would break the
+  owner's "may be reused"; scoping it to Edit needs no new state per level.
+- **Decision 3 — no level, no grant.** A process never told a level (an older page, the Workspace
+  relay, SShvTerm, a CI script), or told one it does not know, sends every `confirm` request to the
+  host. The safe side of not knowing is asking the one that knows; the cost is more cards with a host
+  that does not send the level.
+- **Consequences:** the engine and the page must ship in order — the page first (an older engine
+  ignores the line), then a Desktop that bundles `anna` 0.17.0. A new engine with an old page asks
+  more, it never runs more. The terminal is unchanged. The Workspace relay drops the line today, so a
+  Workspace project gets the "no level" behaviour until that relay accepts it.

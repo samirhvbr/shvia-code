@@ -114,7 +114,12 @@ fn nome_negado(low: &str) -> bool {
 /// commit or starting an agent is enough. The name asked for and the real file both count, as in `denied_target`.
 pub fn roda_depois(root: &Path, pedido: &str, real: &Path) -> bool {
     let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    [pedido, &rel_real(&root_c, real)].iter().any(|n| grafias(n).iter().any(|g| nome_que_roda_depois(g)))
+    nome_roda_depois(pedido) || nome_roda_depois(&rel_real(&root_c, real))
+}
+
+/// The same question for a name relative to the project.
+pub fn nome_roda_depois(rel: &str) -> bool {
+    grafias(rel).iter().any(|g| nome_que_roda_depois(g))
 }
 
 /// The list starts from the files anthropics/sandbox-runtime never lets a command write (`sandbox-utils.ts`, Apache-2.0), plus

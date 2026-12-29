@@ -40,6 +40,18 @@ jobs:
       - name: Cargo cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
+      # tests/isolation.rs runs commands through bubblewrap, and the runner does not have it. Unpacked into the job's own folder and
+      # not installed: the machine is shared by every repository. The variable makes a run without it fail instead of skipping.
+      - name: bubblewrap
+        run: |
+          mkdir -p "$RUNNER_TEMP/bubblewrap" && cd "$RUNNER_TEMP/bubblewrap"
+          apt-get download bubblewrap
+          dpkg-deb -x bubblewrap_*.deb .
+          echo "$PWD/usr/bin" >> "$GITHUB_PATH"
+          echo "SHVIA_EXIGE_ISOLAMENTO=1" >> "$GITHUB_ENV"
+          # GitHub's own Ubuntu machines, the fallback of `runs-on`, block what bubblewrap needs.
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+
       # Separate steps on purpose: one step per command, so each one's exit code decides
       # its own result. `--locked` refuses to touch Cargo.lock.
       - name: cargo test

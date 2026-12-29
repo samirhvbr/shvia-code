@@ -89,6 +89,11 @@ O gate só executa comando que o `bash` já auto-aprovaria (`Policy::Auto`,
 [`tools.rs`](../src/tools.rs)) — o gate **não é porta dos fundos** pra rodar
 comando sem o dev ver. O que não passa na allowlist é pulado com aviso.
 
+On Linux these commands run isolated, like any other that runs with no card (0.18.0,
+[ADR-007](decisoes.md)). When the isolation may be what made one fail, the terminal asks whether to
+run it outside; a no skips that verification with a warning, instead of sending the executor to fix
+code that is not broken.
+
 **Gate 1 — revisor-modelo.** Pergunta FECHADA: *o que o plano prometeu que o
 diff não entregou?* Não é "revise este código" — crítica aberta sempre acha mais
 uma coisa e o loop não converge.

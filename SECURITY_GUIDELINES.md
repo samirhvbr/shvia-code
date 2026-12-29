@@ -3,7 +3,7 @@
 > Reviewed against the CLI source on 2026-10-15 and rechecked against 0.15.8 on
 > 2026-11-05. This document separates implemented controls from required server behavior
 > and known gaps. It does not certify live
-> gateway policy, Windows ACLs, a packaged host, or an operating-system sandbox.
+> gateway policy, Windows ACLs or a packaged host.
 
 ## 1. Threat model
 
@@ -28,8 +28,14 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    ([embedding](docs/embedding.md#what-a-session-always-covers-0169-0170)). Terminal `-p`
    refuses confirmation gates, but automatic builds/tests can run project code and have
    side effects. JSON one-shot can still request/receive host approval. There is no yolo
-   flag. These are classification/approval controls, not a sandbox or a guarantee that
-   every destructive operation can be recognized.
+   flag. These are classification/approval controls, not a guarantee that every destructive
+   operation can be recognized. **Since 0.18.0, on Linux with bubblewrap, a command that nobody
+   approved also runs isolated** (`src/isolamento.rs`, ADR-007): the home folder is out of sight
+   except for development tools, `.git` and the files that run code later are read-only, and the
+   sockets that run commands elsewhere (Docker, D-Bus, tmux) are out of reach. Leaving it asks, and
+   no session approval covers that. The network stays open, an X11 desktop is still reachable, and
+   approved commands are not isolated: it limits what a project's tests can take from the person,
+   and does not contain code written to get out ([limits](docs/ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)).
 2. **Untrusted content (A1).** Tool output is conversation data, not permission to relax
    gates. Architectural/reviewer roles filter write/shell tools in code. Models can still
    follow malicious instructions in files; inspect proposed changes and commands. A write to
@@ -41,7 +47,8 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    classified like any other command. Since 0.16.3 known output options such as
    `git diff --output` and `tree -o` require confirmation, as do unquoted newlines
    and subprocess options such as `rg --pre`. Project scripts and configured Git
-   clean filters still run with the caller's privileges.
+   clean filters still run, isolated since 0.18.0 when they run with no card on Linux, and with
+   the caller's privileges otherwise.
 3. **File paths and secrets (A2).** `read_file`, `grep`, `edit_file` and `write_file` check
    the requested path **and** the real file after every symlink against `guard::denied`;
    canonical path helpers constrain filesystem tools to the project, and a write to a name
@@ -57,7 +64,8 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    including a path glued to an option, symlinks, `.ssh/`/`.aws/` at the start of a
    relative path, private keys not named
    `id_rsa*`, and Git object paths (`git show REV:path`). Do not treat ignore rules or filename filters
-   as secret containment. An approved shell command has the user's filesystem/network access.
+   as secret containment. An approved shell command has the user's filesystem/network access. In an
+   isolated one (item 1) a gap in the argument check reaches the project's files only.
 4. **API key (A4).** Runtime authentication comes from nonempty `SHVIA_API_KEY` or
    `api_key` in the OS configuration directory; `anna config` reports the path and key
    presence without printing the key. Since 0.16.2 local subprocesses (including shell,

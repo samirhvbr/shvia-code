@@ -126,7 +126,7 @@ impl Ui {
             Preview::Diff { path, old, new } => {
                 print!("{}", diff::pretty(path, old, new, term::width(), term::caps()))
             }
-            Preview::Command { command, why } => {
+            Preview::Command { command, why, .. } => {
                 for (i, l) in command.lines().enumerate() {
                     let lead = if i == 0 { term::gray("$") } else { " ".to_string() };
                     println!("  {lead} {l}");
@@ -160,16 +160,16 @@ impl Ui {
                 if self.non_interactive {
                     return false;
                 }
-                self.ask(policy, scope)
+                self.ask(policy, scope, matches!(preview, Preview::Command { fora: true, .. }))
             }
         }
     }
 
     /// Pergunta ao dev. No terminal é o menu de setas; sem terminal, a linha no stdin de sempre.
     /// Esc, Ctrl-C e erro do terminal são "não".
-    fn ask(&mut self, policy: Policy, scope: &str) -> bool {
+    fn ask(&mut self, policy: Policy, scope: &str, fora: bool) -> bool {
         let destructive = policy == Policy::Always;
-        let question = question_for(scope, destructive);
+        let question = if fora { "Rodar FORA do isolamento, agora e sempre que este comando se repetir nesta sessão?".into() } else { question_for(scope, destructive) };
         // Destrutivo abre em "Não": o Enter distraído recusa. "Tudo nesta sessão" não existe aqui.
         let (items, default): (Vec<Item>, usize) = if destructive {
             (vec![Item { label: "Sim, executar", hotkeys: "sy" }, Item { label: "Não", hotkeys: "n" }], 1)
@@ -202,7 +202,9 @@ impl Ui {
                 false
             }
             Answer::Unavailable => {
-                if destructive {
+                if fora {
+                    matches!(gate::ask("  FORA DO ISOLAMENTO — confirmar? [s]im / [n]ão > "), 'S' | 's')
+                } else if destructive {
                     matches!(gate::ask("  AÇÃO DESTRUTIVA — confirmar? [s]im / [n]ão > "), 'S' | 's')
                 } else {
                     match gate::ask("  aplicar? [s]im / [n]ão / [t]udo nesta sessão > ") {
@@ -378,8 +380,8 @@ mod tests_sempre {
     #[test]
     fn session_approval_never_covers_a_catastrophic_command() {
         let mut ui = Ui { non_interactive: true, ..Ui::allowing(&["bash"]) };
-        let comum = Preview::Command { command: "make lint", why: "" };
-        let catastrofica = Preview::Command { command: "cp disk.img /dev/sdb", why: "" };
+        let comum = Preview::Command { command: "make lint", why: "", fora: false };
+        let catastrofica = Preview::Command { command: "cp disk.img /dev/sdb", why: "", fora: false };
         assert!(ui.decide(Policy::Confirm, "bash", &comum));
         assert!(!ui.decide(Policy::Confirm, "bash", &catastrofica));
     }

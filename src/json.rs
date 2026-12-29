@@ -52,7 +52,11 @@ fn preview_json(p: &Preview) -> Value {
         Preview::Diff { path, old, new } => {
             json!({"kind":"diff","path":path,"diff":diff::unified(path, old, new, false)})
         }
-        Preview::Command { command, why } => json!({"kind":"command","command":command,"why":why}),
+        Preview::Command { command, why, fora: false } => json!({"kind":"command","command":command,"why":why}),
+        // The reason also says it in words, for a host that does not know the field yet.
+        Preview::Command { command, why, fora: true } => {
+            json!({"kind":"command","command":command,"why":format!("[fora do isolamento, até o fim da sessão] {why}"),"outside_sandbox":true})
+        }
         Preview::Commit { stat, message } => json!({"kind":"commit","stat":stat,"message":message}),
     }
 }

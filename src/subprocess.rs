@@ -97,7 +97,7 @@ fn proxy_origin(value: &str) -> Option<String> {
     Some(format!("{}://{host}{port}", url.scheme()))
 }
 
-pub fn command(program: &str) -> Command {
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut child = Command::new(program);
     child.env_clear();
     // Start empty so new provider secrets and custom credentials are excluded by default.

@@ -39,7 +39,8 @@ impl Policy {
 /// O que será aprovado, montado pela ferramenta e renderizado pelo frontend.
 pub enum Preview<'a> {
     Diff { path: &'a str, old: &'a str, new: &'a str },
-    Command { command: &'a str, why: &'a str },
+    /// `fora`: it asks to run outside the isolation (`isolamento`).
+    Command { command: &'a str, why: &'a str, fora: bool },
     Commit { stat: &'a str, message: &'a str },
 }
 

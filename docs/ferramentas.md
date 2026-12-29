@@ -155,6 +155,8 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
    "properties":{"command":{"type":"string"},
      "why":{"type":"string","description":"1 linha: por que este comando."}}}}
 ```
+Where commands are isolated (0.18.0, below) the description says so, and there is one more property, `outside_sandbox`.
+
 - **Allowlist (auto)** — a lista viva é a `ALLOWLIST` e suas guardas em `src/tools.rs`; em resumo:
   navegação e leitura (`ls`, `cat`, `pwd`, `echo`, `cd`, `head`, `tail`, `wc`, `file`,
   `stat`, `tree`, `du`, `df`, `realpath`, `readlink`…), busca e filtro (`grep`, `egrep`,
@@ -256,6 +258,33 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
   when there is any, cut at 32 KiB together (a noisy stdout can push stderr out), then
   `[exit N]`. Approved destructive commands take a checkpoint first (§5); other approved
   shell writes do not.
+
+#### Isolation of what runs with no card (0.18.0, Linux)
+
+A command of the allowlist runs whatever the project says (`make test`, `npm run …`), and nobody sees it first. On Linux, with
+[bubblewrap](https://github.com/containers/bubblewrap) installed, it runs isolated (`src/isolamento.rs`, [ADR-007](decisoes.md)):
+
+| | Inside |
+|---|---|
+| Home folder | An empty one that lasts for the command. Of the real one, only development tools and what they fetched before (`.cargo/registry`, `.nvm`, Playwright's browsers, the folders on the `PATH`…), read-only. `.gitconfig` comes in only when it has no password or token in it |
+| Project | Reads all of it. Does not write in `.git`, in the files that run code later (`.vscode/`, `.mcp.json`, `.husky/`, the hooks folder…) nor in the ones that instruct an agent (`AGENTS.md`…) |
+| `/tmp` | One of the repository's own, kept between commands and shared by its worktrees. It starts empty, so the first run can be slower |
+| Everything else on the disk | Read-only. `/mnt`, `/media` and `/var/tmp` look empty |
+| Docker, D-Bus, `systemd --user`, tmux, the ssh agent | Out of reach |
+| Network | Open, `127.0.0.1` included |
+
+- **An approved command is not isolated,** nor is any of them at the Full level of a host: somebody already said yes.
+- **Leaving it is a question.** When the isolation seems to be what made a command fail, or it hit the time limit, the model is told, and
+  can repeat it with `outside_sandbox: true`. That always asks: no «Sempre» or `t` covers it. The answer is good for that exact line
+  until `anna` exits. With `-p` there is nobody to ask, and it is refused.
+- **Settings**, in `config.toml` and never in the project: `sandbox = "off"` (or `SHVIA_SANDBOX=off`); `sandbox_read` and `sandbox_write`,
+  lists of more folders to read or to write to (`sandbox_read = ["~/code/my-library"]`). A build folder shared in the home, such as
+  Cargo's `target-dir`, needs `sandbox_write`, or each run builds from scratch. It is also a way from one project to another.
+- **Without bubblewrap,** or where the system does not allow it, commands run as before and a warning says so, once. `anna config`
+  shows the state. It costs about 60 ms per command.
+- **What it does not stop:** sending over the network what the command can read, the project's `.env` included; reading what is outside
+  the home folder; leaving code in the project that runs later, when you run the project; and, on an X11 desktop, reaching the
+  screen and the keyboard. macOS and Windows have none of this yet.
 
 #### Stopping the turn (0.14.0)
 
@@ -388,5 +417,5 @@ ao modelo client-side do anna — git como storage, zero estado fora do repo.
 ## 6. Fora do v1 (futuro)
 
 `apply_patch` (multi-arquivo), `web_fetch`, `run_tests` estruturado, MCP/
-conectores, sandbox de execução, tools de refactor AST. Entram por ADR quando
+conectores, tools de refactor AST. Entram por ADR quando
 o C1/C2 provarem a base.

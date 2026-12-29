@@ -34,6 +34,10 @@ anna --json -p "explique o projeto"
 - **API key**: o host exporta `SHVIA_API_KEY` no ambiente do filho. **Nunca** por
   argumento (aparece em `ps`). `--model` (perfil `modelo@servidor`), `--effort`
   (`low`…`max`, repassado ao gateway) e `--url` são opcionais.
+- **Isolation** (0.18.0+, Linux): in local tool mode, the commands that run with no card run
+  isolated through bubblewrap ([tools](ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)). A
+  host that already confines `anna`, such as a container, sets `SHVIA_SANDBOX=off`: bubblewrap
+  often cannot run in there, and each process would warn that there is no isolation.
 
 ## Fluxo (stdin ↔ stdout)
 
@@ -89,7 +93,9 @@ Auto do host aprovaria sozinho — loop sem humano.)
 
 `preview` (o que aprovar):
 - `{"kind":"diff","path":"src/x.rs","diff":"...unificado sem cor..."}`
-- `{"kind":"command","command":"cargo test","why":"..."}`
+- `{"kind":"command","command":"cargo test","why":"..."}`. Since 0.18.0, with `"outside_sandbox":true` when what is asked is to run
+  it outside the isolation (Linux). The `policy` is then `always`, the `why` starts with `[fora do isolamento, até o fim da sessão]`
+  for a host that does not know the field, and an approval is good for that exact line until the process exits
 - `{"kind":"commit","stat":"...","message":"..."}`
 
 The stdin stream is sequential. Normal completion emits `turn_done` before the next

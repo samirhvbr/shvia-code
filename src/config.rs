@@ -4,6 +4,7 @@
 //! **A API key NUNCA vem de argumento de linha** (aparece no `ps`) — só de
 //! `SHVIA_API_KEY` ou do arquivo de config 0600 (SECURITY §2.4).
 
+use crate::isolamento::Ajuste;
 use crate::papel::{Elenco, Papel};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -36,6 +37,10 @@ struct FileConfig {
     elenco: Option<Elenco>,
     verificacao: Option<Vec<String>>,
     bash_timeout: Option<u64>,
+    /// `"off"`, or `false`, which is what one tries first.
+    sandbox: Option<toml::Value>,
+    sandbox_read: Option<Vec<String>>,
+    sandbox_write: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +67,9 @@ pub struct Config {
     /// pode ser ligado ou desligado empurra quem tem suíte lenta a desligá-lo — que
     /// é o pior dos dois mundos.
     pub bash_timeout: u64,
+    /// The isolation of commands that nobody approves (`isolamento`): `sandbox = "off"` turns it off, `sandbox_read` and
+    /// `sandbox_write` list more folders they may read, or write to.
+    pub sandbox: Ajuste,
 }
 
 /// Teto padrão do `bash`, em segundos. Espelha `tools::TIMEOUT_BASH_PADRAO_S`, e a
@@ -263,7 +271,22 @@ impl Config {
             .or(file.bash_timeout)
             .unwrap_or(DEFAULT_BASH_TIMEOUT_S);
 
-        Ok(Self { url, profile, api_key, effort, max_voltas, elenco, verificacao, bash_timeout })
+        let no_config = file.sandbox.map(|v| v.as_str().map_or_else(|| v.to_string(), String::from));
+        let modo = std::env::var("SHVIA_SANDBOX").ok().filter(|v| !v.is_empty()).or(no_config);
+        let casa = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
+        let pastas = |v: Option<Vec<String>>| -> Vec<PathBuf> {
+            v.unwrap_or_default().iter().map(|p| match (p.strip_prefix("~/"), &casa) {
+                (Some(resto), Some(casa)) => casa.join(resto),
+                _ => PathBuf::from(p),
+            }).collect()
+        };
+        let sandbox = Ajuste {
+            desligado: modo.is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "off" | "0" | "false")),
+            le: pastas(file.sandbox_read),
+            grava: pastas(file.sandbox_write),
+        };
+
+        Ok(Self { url, profile, api_key, effort, max_voltas, elenco, verificacao, bash_timeout, sandbox })
     }
 
     /// `Config` derivada para um papel do orquestrador: troca só perfil/esforço,
@@ -317,6 +340,7 @@ mod tests_elenco {
             elenco: Elenco::default(),
             verificacao: None,
             bash_timeout: DEFAULT_BASH_TIMEOUT_S,
+            sandbox: Ajuste::default(),
         }
     }
 

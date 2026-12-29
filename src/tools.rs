@@ -395,7 +395,7 @@ fn glob_files(root: &Path, pattern: &str) -> String {
 pub fn eh_arquivo_de_instrucao(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| matches!(n.to_ascii_lowercase().as_str(), "anna.md" | "agents.md" | "claude.md" | "claude.local.md"))
+        .is_some_and(|n| guard::grafias(n).iter().any(|g| matches!(g.as_str(), "anna.md" | "agents.md" | "claude.md" | "claude.local.md")))
 }
 
 /// A write to an instruction file always asks, even with "t/Sempre" granted for the tool
@@ -1930,7 +1930,9 @@ mod tests {
             fe.politicas.pop()
         };
         for caminho in [".vscode/tasks.json", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".claude/settings.json",
-            "app/.idea/workspace.xml", ".envrc", ".VSCode/launch.json", "app/../.vscode/settings.json"] {
+            "app/.idea/workspace.xml", ".envrc", ".VSCode/launch.json", "app/../.vscode/settings.json", "lefthook.yml",
+            // The same files to a Mac's disk (`ſ` is `s`, `ﬁ` is `fi`) and to Windows (dots, spaces and a stream at the end).
+            ".mcp.jſon", ".gitconﬁg", "AGENTſ.md", ".vſcode/x.json", ".mcp.json. ", ".envrc::$DATA"] {
             // On a case-sensitive disk `.VSCode` is another folder, which has to exist to be written to.
             std::fs::create_dir_all(root.join(caminho).parent().unwrap()).unwrap();
             assert_eq!(politica(caminho), Some(Policy::Always), "{caminho}");

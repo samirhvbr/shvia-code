@@ -66,14 +66,32 @@ fn rel_real(root_c: &Path, real: &Path) -> String {
     real.strip_prefix(root_c).unwrap_or(real).to_string_lossy().replace('\\', "/")
 }
 
+/// The spellings under which a disk may take this name for another, so that a list of names is checked against all of them.
+///
+/// The first is without case. Lowercase alone is not enough: to a Mac's disk `ſ` (U+017F) is `s` and `ﬁ` (U+FB01) is `fi`, so
+/// `.mcp.jſon` creates and opens `.mcp.json` (measured on a Mac, 29/12/2026); going through uppercase first folds them. The second
+/// is how Windows opens it: without the dots and spaces at the end, nor a `:` and what follows it (a stream of the same file).
+pub fn grafias(nome: &str) -> [String; 2] {
+    let dobrado = nome.replace('\\', "/").to_uppercase().to_lowercase();
+    let no_windows = dobrado
+        .split('/')
+        .map(|p| match p.split(':').next().unwrap_or(p).trim_end_matches(['.', ' ']) {
+            "" => p, // `.`, `..` and an empty part stay as they are
+            limpo => limpo,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    [dobrado, no_windows]
+}
+
 /// Caminho na denylist de segredos? Vale mesmo com override — o override é
 /// decisão do dev na hora (SECURITY §2.3), nunca do modelo.
 pub fn denied(rel: &str) -> bool {
-    // Case-insensitive: em FS case-insensitive (macOS/Windows) `.ENV`/`KEY.PEM`
-    // apontam pro MESMO arquivo que `.env`/`key.pem` — comparar em minúsculas.
-    let base_raw = Path::new(rel).file_name().and_then(|s| s.to_str()).unwrap_or(rel);
-    let base = base_raw.to_lowercase();
-    let low = rel.to_lowercase().replace('\\', "/");
+    grafias(rel).iter().any(|g| nome_negado(g))
+}
+
+fn nome_negado(low: &str) -> bool {
+    let base = low.rsplit('/').next().unwrap_or(low);
     // Nunca escrever em .git/ — um hook (.git/hooks/*) ou .git/config vira execução
     // de código arbitrária na máquina do dev quando o git roda.
     if base == ".git" || low == ".git" || low.starts_with(".git/") || low.contains("/.git/") || low.ends_with("/.git") {
@@ -83,7 +101,7 @@ pub fn denied(rel: &str) -> bool {
         // .env.example é template público — não é segredo.
         || (base.starts_with(".env.") && base != ".env.example")
         || matches!(
-            Path::new(base.as_str()).extension().and_then(|s| s.to_str()),
+            Path::new(base).extension().and_then(|s| s.to_str()),
             Some("pem") | Some("key") | Some("p8") | Some("p12") | Some("pfx")
         )
         || base.starts_with("id_rsa")
@@ -96,17 +114,17 @@ pub fn denied(rel: &str) -> bool {
 /// commit or starting an agent is enough. The name asked for and the real file both count, as in `denied_target`.
 pub fn roda_depois(root: &Path, pedido: &str, real: &Path) -> bool {
     let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    nome_que_roda_depois(pedido) || nome_que_roda_depois(&rel_real(&root_c, real))
+    [pedido, &rel_real(&root_c, real)].iter().any(|n| grafias(n).iter().any(|g| nome_que_roda_depois(g)))
 }
 
 /// The list starts from the files anthropics/sandbox-runtime never lets a command write (`sandbox-utils.ts`, Apache-2.0), plus
 /// the hook folders and the agents used here. `.git/` is not on it: `denied` refuses that one outright. SHVIA-DESKTOP keeps the
 /// same list for its Claude engine (`claude-runner/politica.mjs`, `rodaDepois`): a change here is a change there.
-fn nome_que_roda_depois(rel: &str) -> bool {
-    let low = rel.to_lowercase().replace('\\', "/");
+fn nome_que_roda_depois(low: &str) -> bool {
     let segs: Vec<&str> = low.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
     let Some((base, pastas)) = segs.split_last() else { return false };
-    matches!(
+    let lefthook = base.trim_start_matches('.').starts_with("lefthook") && (base.ends_with(".yml") || base.ends_with(".yaml"));
+    lefthook || matches!(
         *base,
         ".mcp.json" | ".envrc" | ".pre-commit-config.yaml" | ".gitmodules" | ".gitconfig" | ".ripgreprc"
             | ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".zprofile" | ".zshenv" | ".zlogin"
@@ -123,7 +141,7 @@ mod tests {
 
     #[test]
     fn denylist_pega_segredos() {
-        for p in [".env", ".env.local", "certs/server.pem", "deploy/id_rsa", "aws_credentials.txt"] {
+        for p in [".env", ".env.local", "certs/server.pem", "deploy/id_rsa", "aws_credentials.txt", "credentialſ.json", "a:b.pem", ".env. ", "x.pem::$DATA"] {
             assert!(denied(p), "deveria recusar: {p}");
         }
         for p in ["src/main.rs", "README.md", ".env.example", "config.toml"] {

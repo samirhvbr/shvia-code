@@ -142,8 +142,10 @@ the destructive menu for these cards, so it reads *Sim, executar*.
 **So do files that run code later (0.17.1).** Opening the folder in an editor, entering it, making a commit or starting an agent
 runs them, without anybody running the project: anything under `.vscode/`, `.idea/`, `.husky/`, `.githooks/`, `.cursor/`,
 `.codex/` or `.gemini/`; `.claude/` commands, agents, hooks, skills and settings; `.mcp.json`, `.envrc`,
-`.pre-commit-config.yaml`, `.gitmodules`, `.gitconfig`, `.ripgreprc` and the start-up files of the shells. The list is
-`guard::roda_depois`, and it counts the name asked for and the file a link leads to. Until 0.17.0 one `t`, or the ShvIA page's
+`.pre-commit-config.yaml`, `lefthook.yml`, `.gitmodules`, `.gitconfig`, `.ripgreprc` and the start-up files of the shells. The
+list is `guard::roda_depois`, and it counts the name asked for and the file a link leads to. This list, the one of instruction
+files and the secrets denylist compare a name the way case-insensitive disks do (`guard::grafias`): on a Mac `.mcp.jſon`
+opens `.mcp.json`, and on Windows so does `.mcp.json.` with a dot at the end. Until 0.17.0 one `t`, or the ShvIA page's
 Auto, was enough to plant one. The same limit applies: only the two file tools, not a shell command.
 
 ### `bash` · gate: **auto p/ allowlist · confirm p/ resto · always p/ destrutivo**

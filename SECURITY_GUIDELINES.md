@@ -35,7 +35,9 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    follow malicious instructions in files; inspect proposed changes and commands. A write to
    an instruction file (`ANNA.md`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`) through
    `edit_file` or `write_file` always asks, session approval or not (0.15.4): it would
-   persist into every later session's prompt. A shell command that writes such a file is
+   persist into every later session's prompt. Since 0.17.1 the same goes for a file that runs
+   code later without anybody running the project (`.vscode/`, `.mcp.json`, `.husky/`, an
+   agent's settings; the list is `guard::roda_depois`). A shell command that writes such a file is
    classified like any other command. Since 0.16.3 known output options such as
    `git diff --output` and `tree -o` require confirmation, as do unquoted newlines
    and subprocess options such as `rg --pre`. Project scripts and configured Git

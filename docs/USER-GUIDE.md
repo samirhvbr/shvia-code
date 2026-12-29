@@ -141,7 +141,8 @@ Two write rules act before or above the approval card ([tools](ferramentas.md)):
 `write_file` over an existing file is refused unless the model has read the whole file in
 this process and it has not changed since (0.15.7+; `edit_file` is not affected), and a
 write to `ANNA.md`, `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` always asks, even after
-`t` (0.15.4+).
+`t` (0.15.4+). So does a write to a file that runs code later without anybody running the
+project, such as `.vscode/tasks.json`, `.mcp.json` or a hook in `.husky/` (0.17.1+).
 
 Output is a scrolling `rustyline` REPL with Markdown, tool summaries, a spinner and
 usage footer, not a full-screen editor. TTY detection controls color; `NO_COLOR`

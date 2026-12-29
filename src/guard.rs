@@ -92,6 +92,31 @@ pub fn denied(rel: &str) -> bool {
         || low.contains("/.aws/")
 }
 
+/// Does a file here run code later, without anybody running the project? Opening the folder in an editor, entering it, making a
+/// commit or starting an agent is enough. The name asked for and the real file both count, as in `denied_target`.
+pub fn roda_depois(root: &Path, pedido: &str, real: &Path) -> bool {
+    let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    nome_que_roda_depois(pedido) || nome_que_roda_depois(&rel_real(&root_c, real))
+}
+
+/// The list starts from the files anthropics/sandbox-runtime never lets a command write (`sandbox-utils.ts`, Apache-2.0), plus
+/// the hook folders and the agents used here. `.git/` is not on it: `denied` refuses that one outright. SHVIA-DESKTOP keeps the
+/// same list for its Claude engine (`claude-runner/politica.mjs`, `rodaDepois`): a change here is a change there.
+fn nome_que_roda_depois(rel: &str) -> bool {
+    let low = rel.to_lowercase().replace('\\', "/");
+    let segs: Vec<&str> = low.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let Some((base, pastas)) = segs.split_last() else { return false };
+    matches!(
+        *base,
+        ".mcp.json" | ".envrc" | ".pre-commit-config.yaml" | ".gitmodules" | ".gitconfig" | ".ripgreprc"
+            | ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".zprofile" | ".zshenv" | ".zlogin"
+    ) || pastas.iter().any(|p| matches!(*p, ".vscode" | ".idea" | ".husky" | ".githooks" | ".cursor" | ".codex" | ".gemini"))
+        // Not all of `.claude/`: Claude Code keeps whole worktrees under `.claude/worktrees/`.
+        || segs.windows(2).any(|w| {
+            w[0] == ".claude" && matches!(w[1], "commands" | "agents" | "hooks" | "skills" | "settings.json" | "settings.local.json")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

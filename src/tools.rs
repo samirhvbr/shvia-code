@@ -404,8 +404,11 @@ pub fn eh_arquivo_de_instrucao(path: &Path) -> bool {
 /// the session. Hermes requires a person for these writes in every mode (comparison of
 /// 02/11/2026). The requested name and the real target both count: a link named `CLAUDE.md`
 /// writes what CLAUDE.md shows.
-fn politica_de_escrita(pedido: &str, real: &Path) -> Policy {
-    if eh_arquivo_de_instrucao(Path::new(pedido)) || eh_arquivo_de_instrucao(real) {
+///
+/// So does a file that runs code later (0.17.1, `guard::roda_depois`): a task of the editor, a hook, an agent's configuration.
+/// One «Sempre», or the page's Auto, used to be enough to plant it.
+fn politica_de_escrita(root: &Path, pedido: &str, real: &Path) -> Policy {
+    if eh_arquivo_de_instrucao(Path::new(pedido)) || eh_arquivo_de_instrucao(real) || guard::roda_depois(root, pedido, real) {
         Policy::Always
     } else {
         Policy::Confirm
@@ -441,7 +444,7 @@ fn edit_file(root: &Path, path: &str, old: &str, new: &str, replace_all: bool, i
     let updated = if replace_all { content.replace(old, new) } else { content.replacen(old, new, 1) };
     let shown = mostrado(root, path, &full);
     let preview = Preview::Diff { path: &shown, old: content.as_str(), new: updated.as_str() };
-    if !fe.approve(politica_de_escrita(path, &full), "edit_file", id, &preview) {
+    if !fe.approve(politica_de_escrita(root, path, &full), "edit_file", id, &preview) {
         return "RECUSADO: edição cancelada pelo usuário.".into();
     }
     crate::checkpoint::snapshot(root, &format!("edit_file {path}"));
@@ -486,7 +489,7 @@ fn write_file(root: &Path, path: &str, content: &str, id: &str, fe: &mut dyn Fro
     }
     let shown = mostrado(root, path, &full);
     let preview = Preview::Diff { path: &shown, old: old.as_str(), new: content };
-    if !fe.approve(politica_de_escrita(path, &full), "write_file", id, &preview) {
+    if !fe.approve(politica_de_escrita(root, path, &full), "write_file", id, &preview) {
         return "RECUSADO: escrita cancelada pelo usuário.".into();
     }
     crate::checkpoint::snapshot(root, &format!("write_file {path}"));
@@ -1910,6 +1913,41 @@ mod tests {
         write_file(&root, "app/README.md", "novo\n", "w2", &mut fe);
         assert_eq!(fe.politicas, vec![Policy::Always, Policy::Confirm, Policy::Always, Policy::Confirm]);
         assert_eq!(std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(), "outras regras\n", "approved, it is written");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 0.17.1: a file that runs when the folder is opened in an editor, on a commit or when an agent starts asks every time, by the
+    /// name asked for and by where it leads. Names that only look like one keep the ordinary confirmation.
+    #[test]
+    fn writing_a_file_that_runs_later_always_asks() {
+        let root = sandbox();
+        for pasta in [".vscode", ".husky", ".claude/commands", ".claude/worktrees/x", "app/.idea"] {
+            std::fs::create_dir_all(root.join(pasta)).unwrap();
+        }
+        let mut fe = Aprova::default();
+        let mut politica = |caminho: &str| {
+            write_file(&root, caminho, "x\n", "w", &mut fe);
+            fe.politicas.pop()
+        };
+        for caminho in [".vscode/tasks.json", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".claude/settings.json",
+            "app/.idea/workspace.xml", ".envrc", ".VSCode/launch.json", "app/../.vscode/settings.json"] {
+            // On a case-sensitive disk `.VSCode` is another folder, which has to exist to be written to.
+            std::fs::create_dir_all(root.join(caminho).parent().unwrap()).unwrap();
+            assert_eq!(politica(caminho), Some(Policy::Always), "{caminho}");
+        }
+        for caminho in ["tasks.json", ".vscode.md", "husky.rs", ".claude/worktrees/x/a.rs", ".claude/notas.md", "mcp.json"] {
+            assert_eq!(politica(caminho), Some(Policy::Confirm), "{caminho}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(".vscode/tasks.json", root.join("atalho.json")).unwrap();
+            symlink("../tasks.json", root.join("app/.envrc")).unwrap();
+            let mut fe = Aprova::default();
+            edit_file(&root, "atalho.json", "x", "y", false, "e1", &mut fe);
+            edit_file(&root, "app/.envrc", "x", "y", false, "e2", &mut fe);
+            assert_eq!(fe.politicas, vec![Policy::Always, Policy::Always], "where a link leads counts, and its own name too");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

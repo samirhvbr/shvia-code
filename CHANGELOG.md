@@ -3,6 +3,16 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.17.1 - Writing a file that runs code later always asks
+
+- `edit_file` and `write_file` now ask every time before writing a file that runs without anybody running the project: a task of
+  the editor (`.vscode/`, `.idea/`), a commit hook (`.husky/`, `.githooks/`, `.pre-commit-config.yaml`), an agent's configuration
+  (`.mcp.json`, `.claude/` commands, agents, hooks, skills and settings, `.cursor/`, `.codex/`, `.gemini/`), `.envrc`,
+  `.gitmodules`, `.gitconfig`, `.ripgreprc` and the start-up files of the shells.
+- One "Sempre", or the ShvIA page's Auto, used to be enough to plant one of them. The name asked for and the file a link leads
+  to both count.
+- A shell command that writes one of these files is still classified like any other.
+
 ## 0.17.0 - Bring master at 0.16.9 into the host approval level branch
 
 #32 landed on master as 0.16.9 with two more commits after this branch was cut: the fork bomb after a decoy

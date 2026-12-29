@@ -42,7 +42,11 @@ jobs:
 
       # tests/isolation.rs runs commands through bubblewrap, and the runner does not have it. Unpacked into the job's own folder and
       # not installed: the machine is shared by every repository. The variable makes a run without it fail instead of skipping.
+      #
+      # Not under `act`, which is how the watcher of the cicd machine runs this file (SHVIA-WEB deploy/cicd-vigia): its containers do
+      # not allow the namespaces that bubblewrap needs, whatever is installed in them. There the tests print that they were skipped.
       - name: bubblewrap
+        if: ${{ !env.ACT }}
         run: |
           mkdir -p "$RUNNER_TEMP/bubblewrap" && cd "$RUNNER_TEMP/bubblewrap"
           apt-get download bubblewrap

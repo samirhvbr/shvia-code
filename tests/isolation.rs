@@ -3,8 +3,8 @@
 //! The home folder and the project are made up and live under `target/tmp`, on purpose outside `/tmp`: the isolation has a `/tmp` of
 //! its own, and there everything would look hidden for the wrong reason.
 //!
-//! Without bubblewrap there is nothing to test and each test says so. `SHVIA_EXIGE_ISOLAMENTO=1`, set in the CI, turns that into a
-//! failure: a suite that skips looks green.
+//! Without bubblewrap there is nothing to test and each test says so. `SHVIA_EXIGE_ISOLAMENTO=1`, set by `test.yml` where it can run,
+//! turns that into a failure: a suite that skips looks green.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -13,6 +13,7 @@ use common::{gateway, text, tool_call, tools, Home, Live};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -86,7 +87,8 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     let tem = Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-user", "--unshare-pid", "true"]).status().is_ok_and(|s| s.success());
     if !tem {
         assert!(std::env::var_os("SHVIA_EXIGE_ISOLAMENTO").is_none(), "bubblewrap does not run here, and this run requires it");
-        eprintln!("SKIPPED {nome}: bubblewrap does not run on this machine");
+        // Not `eprintln!`: cargo keeps that to itself when the test passes.
+        writeln!(std::io::stderr(), "SKIPPED tests/isolation.rs ({nome}): bubblewrap does not run here").unwrap();
         return None;
     }
     let id = format!("{nome}-{}", std::process::id());

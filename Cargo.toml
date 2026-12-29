@@ -4,7 +4,7 @@ name = "anna"
 # deste repo — o comentário antigo dizia "o build-local.sh checa" e isso era falso
 # (medido em 20/08: aquele script só olha o version.md do próprio desktop), que é
 # como o bump da 0.11.2 saiu pela metade sem nada acusar.
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 description = "Anna — CLI agêntico de código da Blue3, sobre o gateway do ShvIA (SHVIA-CODE)"
 authors = ["Samir Hanna Verza <samirhv@me.com>"]
@@ -25,7 +25,7 @@ harness = false
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -40,6 +40,11 @@ similar = "2"           # diff unificado (preview de edit_file/write_file — C2
 jiff = "0.2"  # local date and hour for the `anna stats` dashboard (replaces chrono, unmaintained: RUSTSEC-2026-0543)
 crossterm = "0.29"          # terminal: largura da janela (e, em 0.12.5, modo raw + teclas do menu de aprovação)
 unicode-width = "0.1"       # largura VISÍVEL de uma string (caixas, tabelas, fundo do diff); mesma versão do rustyline
+
+# Linux-only: hands the sockets and the counters of an isolated command's network to the `anna` outside (src/rede.rs).
+# Already in the dependency tree through crossterm.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net", "stdio"] }
 
 # Windows-only: the Job Object that lets the bash time ceiling kill a whole process tree
 # (src/tools.rs, `Arvore`). Already in the dependency tree through tokio/mio; 0.59 is the

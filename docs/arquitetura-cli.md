@@ -13,8 +13,8 @@ The Rust executable owns project detection, conversation, the agent loop and its
 mode `tools.rs` executes under the user's account; in host mode `runner.rs` delegates
 only shell proposals to an external executor. Provider routing, quota and server policy
 belong to ShvIA Web. On Linux, the commands that run with no card run isolated from the
-person's files (`isolamento.rs`, 0.18.0); approved commands, and every command on macOS and
-Windows, are not. There is no model catalog browser.
+person's files (`isolamento.rs`, 0.18.0) and from the network (`rede.rs`, 0.19.0); approved
+commands, and every command on macOS and Windows, are not. There is no model catalog browser.
 
 The terminal is a scrolling `rustyline` REPL with crossterm menus, Markdown, diff previews
 and a spinner. A full-screen ratatui UI was considered but is not a dependency or runtime.
@@ -35,6 +35,7 @@ src/
   tools.rs       Eleven-tool registry, file/search/edit/shell/Git/task execution and classification.
   guard.rs       Requested-name denylist and canonical project-path helpers.
   isolamento.rs  Isolation of the commands nobody approved, through bubblewrap on Linux (0.18.0).
+  rede.rs        Their network: closed, joined to the services of this machine the person opened (0.19.0, Linux).
   interrupcao.rs Turn stop flag: Ctrl-C handler, NDJSON stdin reader for `cancel` and `credential`, turn guard.
   credencial.rs  The gateway key a host can replace while `anna` runs (0.16.0).
   runner.rs      Local/host runners and the read-only role decorator.
@@ -177,7 +178,7 @@ planning pipeline also exist; they must not all remain labeled C5 future work.
 
 **Proposed, not implemented:** `anna models`/`anna infras` and matching slash-commands,
 favorites/catalog browsing, client-side ShvIA skills/RAG integration, MCP tools, structured test
-execution, isolation of approved commands and of the network, isolation on macOS and Windows,
+execution, isolation of approved commands, isolation on macOS and Windows,
 parallel agents and NDJSON planning-pipeline gates. (The gateway
 already prefixes ai-memory and Code-project skills server-side on some turns; see
 [protocol](protocolo.md) §2. That is ShvIA Web behavior, not a client feature.) The earlier

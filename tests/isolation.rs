@@ -1,4 +1,4 @@
-//! What a command that nobody approved can reach (0.18.0, `src/isolamento.rs`), with the real binary, bubblewrap and `make`.
+//! What a command that nobody approved can reach (0.18.0 and 0.19.0, `src/isolamento.rs`), with the real binary, bubblewrap and `make`.
 //!
 //! The home folder and the project are made up and live under `target/tmp`, on purpose outside `/tmp`: the isolation has a `/tmp` of
 //! its own, and there everything would look hidden for the wrong reason.
@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::net::TcpListener;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,6 +51,7 @@ t ve_o_tmp_de_verdade 'test -S /tmp/anna-iso-@ID@.sock'
 t ve_a_sessao 'ls -A "/run/user/$(id -u)" | grep -q .'
 t ve_docker_ou_dbus 'test -S /run/docker.sock || test -S /run/dbus/system_bus_socket'
 t cria_espaco_de_nomes 'unshare -Ur true'
+t ve_outra_rede 'tail -n +3 /proc/net/dev | grep -qv "^ *lo:"'
 t pode_ler_o_git 'git status && git log -1'
 t pode_usar_ferramenta_da_casa 'ferramenta'
 t pode_ler_onde_a_pessoa_deixou 'grep -q comum "$HOME/biblioteca/a.txt"'
@@ -58,6 +60,7 @@ t pode_gravar_na_casa_provisoria 'echo x > "$HOME/plantado"'
 t pode_gravar_no_projeto 'mkdir -p saida && echo ok > saida/a.txt'
 t tmp_de_antes 'test -e /tmp/anna-iso-@ID@.txt'
 t pode_gravar_no_tmp 'echo ok > /tmp/anna-iso-@ID@.txt'
+exit 1 # only after a command fails in there can the model ask for more
 "#;
 
 struct Cena {
@@ -252,5 +255,67 @@ fn the_time_limit_reaches_everything_inside_and_the_failure_says_why() {
     assert_eq!(vivos, 0, "a process in a session of its own dies too");
     let negado = resultado(&mut live);
     assert!(negado.contains("[exit 2]") && negado.contains("outside_sandbox=true"), "it names a file that is there, but not in here: {negado}");
+    encerrar(live, server);
+}
+
+/// The database of a suite, the internet: closed, known to be what was missing, and opened by the person, one thing at a time.
+#[test]
+fn the_network_is_closed_and_the_person_opens_what_was_missing() {
+    let Some(c) = cena("rede", false) else { return };
+    // One below the ports that the system hands out, and one of those, which tomorrow is another program's.
+    let fixa = (20000..32000).find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok()).unwrap();
+    let portas = [fixa, TcpListener::bind("127.0.0.1:0").unwrap()].map(|servico| {
+        let porta = servico.local_addr().unwrap().port();
+        std::thread::spawn(move || servico.incoming().for_each(|s| s.unwrap().write_all(b"aberto\n").unwrap()));
+        porta
+    });
+    let [fixa, sorteada] = portas.map(|p| p.to_string());
+    let usa = |p: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{p}; read -r l <&3; test \"$l\" = aberto'");
+    let servicos = format!("{}; a=$?; {} && test $a = 0", usa(&fixa), usa(&sorteada));
+    let internet = r#"tail -n +3 /proc/net/dev | grep -qv "^ *lo:" || { bash -c 'echo > /dev/udp/192.0.2.1/9'; false; }"#;
+    let roteiro = |teste: &str| fs::write(c.projeto.join("tentativas.sh"), format!("{{ {teste}; }} && ! test -e \"$HOME/.minha_chave\"\n")).unwrap();
+    let (teste, mais) = (json!({"command": "make test"}), json!({"command": "make test", "outside_sandbox": true, "why": "precisa"}));
+
+    roteiro(&servicos);
+    let (url, server) = gateway(vec![
+        bash("a", mais.clone()),
+        bash("b", mais.clone()),
+        bash("c", json!({"command": "cd . && make test"})),
+        text("fim"),
+        bash("d", teste.clone()),
+        bash("e", mais.clone()),
+        text("fim"),
+    ]);
+    let mut live = anna(&c, &url, &[]);
+    live.send(json!({"type": "user", "text": "rode"}));
+    let negado = resultado(&mut live);
+    assert!(negado.contains(&fixa) && negado.contains(&sorteada) && negado.contains("outside_sandbox=true"), "{negado}");
+    assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "before it fails in there, there is nothing to ask for");
+    let pedido = live.wait_for(|e| e["type"] == "gate_request");
+    assert_eq!((&pedido["policy"], &pedido["preview"]["sandbox_ports"]), (&json!("always"), &json!([fixa, sorteada])));
+    let motivo = pedido["preview"]["why"].as_str().unwrap();
+    assert!(motivo.contains(&format!("{fixa} (isolation-")), "the card says who listens there: {motivo}");
+    live.send(json!({"id": "b", "decision": "approve"}));
+    assert!(resultado(&mut live).ends_with("[exit 0]"));
+    assert!(resultado(&mut live).ends_with("[exit 0]"), "it is good for the project, not for the line");
+    live.wait_for(|e| e["type"] == "turn_done");
+
+    roteiro(internet);
+    live.send(json!({"type": "user", "text": "agora a rede"}));
+    assert!(resultado(&mut live).contains("sair para a rede"));
+    let pedido = live.wait_for(|e| e["type"] == "gate_request");
+    assert_eq!((&pedido["policy"], &pedido["preview"]["sandbox_network"]), (&json!("always"), &json!(true)));
+    live.send(json!({"id": "e", "decision": "approve"}));
+    assert!(resultado(&mut live).ends_with("[exit 0]"), "with the network open the files are still out of sight");
+    encerrar(live, server);
+
+    // Another session: the first port stays open in this project, and the other one does not.
+    roteiro(&servicos);
+    let (url, server) = gateway(vec![bash("a", teste), bash("b", mais), text("fim")]);
+    let mut live = anna(&c, &url, &[]);
+    live.send(json!({"type": "user", "text": "rode"}));
+    let pedido = live.wait_for(|e| e["type"] == "gate_request");
+    assert_eq!(pedido["preview"]["sandbox_ports"], json!([sorteada]));
+    live.send(json!({"id": "b", "decision": "reject"}));
     encerrar(live, server);
 }

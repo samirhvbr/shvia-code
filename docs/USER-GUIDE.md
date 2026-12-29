@@ -93,7 +93,7 @@ effort = "high"
 | API key | Nonempty `SHVIA_API_KEY` → `api_key` in the configuration file |
 | Round limit | Parseable `SHVIA_MAX_VOLTAS` → `max_voltas` → 100; minimum 1 |
 | Shell timeout | Parseable `SHVIA_BASH_TIMEOUT` → `bash_timeout` → 120 seconds; 0 disables it |
-| Isolation (Linux) | Nonempty `SHVIA_SANDBOX` → `sandbox` → on; `off` turns it off. More folders for the isolated commands: `sandbox_read`, `sandbox_write` |
+| Isolation (Linux) | Nonempty `SHVIA_SANDBOX` → `sandbox` → on; `off` turns it off. More for the isolated commands: `sandbox_read`, `sandbox_write` (folders), `sandbox_ports` (services of this machine, or `"all"`), `sandbox_network = "open"` |
 | Roles and verification | `[elenco.*]` and `verificacao` from the file |
 
 A role profile overrides the global profile. Role effort overrides explicit global
@@ -132,12 +132,13 @@ receive session approval. `t` applies to a tool scope, such as `write_file` or `
 until the process exits. Automatic shell commands can include builds and tests;
 they run project code and can have side effects.
 
-**On Linux those automatic commands run isolated from your files** (0.18.0+): they do not see your
-home folder, except for development tools, and write only in the project. It needs bubblewrap
-(`sudo apt install bubblewrap` on Debian and Ubuntu); without it they run as before and `anna`
-says so once. `anna config` shows whether it is on. When a command needs more, such as Docker or
-your ssh key, the model asks to run it outside, and your answer is good for that command until
-`anna` exits. See [what it covers and what it does not](ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux).
+**On Linux those automatic commands run isolated from your files** (0.18.0+) **and from the network**
+(0.19.0+): they do not see your home folder, except for development tools, and write only in the
+project. It needs bubblewrap (`sudo apt install bubblewrap` on Debian and Ubuntu); without it they run
+as before and `anna` says so once. `anna config` shows whether it is on. When a command needs more,
+the model asks you for it: the port of a database, which stays open for that project; the network; or,
+for Docker or your ssh key, to run outside. The last two are good for that command until `anna` exits.
+See [what it covers and what it does not](ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux).
 
 Local commands and Git hooks inherit a small set of development settings from Anna. The
 gateway key, provider tokens and arbitrary project environment variables stay out of that

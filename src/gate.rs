@@ -3,6 +3,7 @@
 //! porque quem mostra é quem pergunta. **Não existe modo yolo.**
 
 use crate::catastrofe::{self, Catastrofe};
+use crate::isolamento::Abrir;
 use crate::menu::{self, Answer, Item};
 use crate::term;
 use std::io::{self, Write};
@@ -39,8 +40,8 @@ impl Policy {
 /// O que será aprovado, montado pela ferramenta e renderizado pelo frontend.
 pub enum Preview<'a> {
     Diff { path: &'a str, old: &'a str, new: &'a str },
-    /// `fora`: it asks to run outside the isolation (`isolamento`).
-    Command { command: &'a str, why: &'a str, fora: bool },
+    /// `abrir`: what it asks for beyond the isolation (`isolamento`).
+    Command { command: &'a str, why: &'a str, abrir: Option<&'a Abrir> },
     Commit { stat: &'a str, message: &'a str },
 }
 

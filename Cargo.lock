@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "anna"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -25,6 +25,7 @@ dependencies = [
  "jiff",
  "regex",
  "reqwest",
+ "rustix",
  "rustyline",
  "serde",
  "serde_json",

@@ -4,7 +4,7 @@
 //! **A API key NUNCA vem de argumento de linha** (aparece no `ps`) — só de
 //! `SHVIA_API_KEY` ou do arquivo de config 0600 (SECURITY §2.4).
 
-use crate::isolamento::Ajuste;
+use crate::isolamento::{Ajuste, Portas};
 use crate::papel::{Elenco, Papel};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -41,6 +41,10 @@ struct FileConfig {
     sandbox: Option<toml::Value>,
     sandbox_read: Option<Vec<String>>,
     sandbox_write: Option<Vec<String>>,
+    /// `[3307, "/run/postgresql/.s.PGSQL.5432"]`, or `"all"`.
+    sandbox_ports: Option<toml::Value>,
+    /// `"open"`, or `true`.
+    sandbox_network: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -68,7 +72,8 @@ pub struct Config {
     /// é o pior dos dois mundos.
     pub bash_timeout: u64,
     /// The isolation of commands that nobody approves (`isolamento`): `sandbox = "off"` turns it off, `sandbox_read` and
-    /// `sandbox_write` list more folders they may read, or write to.
+    /// `sandbox_write` list more folders they may read, or write to, `sandbox_ports` the services of this machine that they may use, and
+    /// `sandbox_network = "open"` leaves the network open to them.
     pub sandbox: Ajuste,
 }
 
@@ -271,8 +276,8 @@ impl Config {
             .or(file.bash_timeout)
             .unwrap_or(DEFAULT_BASH_TIMEOUT_S);
 
-        let no_config = file.sandbox.map(|v| v.as_str().map_or_else(|| v.to_string(), String::from));
-        let modo = std::env::var("SHVIA_SANDBOX").ok().filter(|v| !v.is_empty()).or(no_config);
+        let texto = |v: toml::Value| v.as_str().map_or_else(|| v.to_string(), String::from).trim().to_string();
+        let modo = std::env::var("SHVIA_SANDBOX").ok().filter(|v| !v.is_empty()).or(file.sandbox.map(texto));
         let casa = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
         let pastas = |v: Option<Vec<String>>| -> Vec<PathBuf> {
             v.unwrap_or_default().iter().map(|p| match (p.strip_prefix("~/"), &casa) {
@@ -284,6 +289,13 @@ impl Config {
             desligado: modo.is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "off" | "0" | "false")),
             le: pastas(file.sandbox_read),
             grava: pastas(file.sandbox_write),
+            portas: match file.sandbox_ports {
+                Some(toml::Value::Array(nomes)) => Portas::So(nomes.into_iter().map(texto).collect()),
+                Some(v) if texto(v.clone()) == "all" => Portas::Todas,
+                Some(v) => Portas::So([texto(v)].into()),
+                None => Portas::default(),
+            },
+            rede_aberta: file.sandbox_network.map(texto).is_some_and(|v| matches!(v.to_lowercase().as_str(), "open" | "on" | "true")),
         };
 
         Ok(Self { url, profile, api_key, effort, max_voltas, elenco, verificacao, bash_timeout, sandbox })

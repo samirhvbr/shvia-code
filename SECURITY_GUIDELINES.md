@@ -32,10 +32,11 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    operation can be recognized. **Since 0.18.0, on Linux with bubblewrap, a command that nobody
    approved also runs isolated** (`src/isolamento.rs`, ADR-007): the home folder is out of sight
    except for development tools, `.git` and the files that run code later are read-only, and the
-   sockets that run commands elsewhere (Docker, D-Bus, tmux) are out of reach. Leaving it asks, and
-   no session approval covers that. The network stays open, an X11 desktop is still reachable, and
-   approved commands are not isolated: it limits what a project's tests can take from the person,
-   and does not contain code written to get out ([limits](docs/ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)).
+   sockets that run commands elsewhere (Docker, D-Bus, tmux) are out of reach. Since 0.19.0 it has a
+   network of its own (`src/rede.rs`, ADR-008): the internet, the local network and the services of
+   this machine are closed. More than that asks, and no session approval covers it. Approved commands
+   are not isolated: it limits what a project's tests can take from the person and send away, and does
+   not contain code written to get out ([limits](docs/ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)).
 2. **Untrusted content (A1).** Tool output is conversation data, not permission to relax
    gates. Architectural/reviewer roles filter write/shell tools in code. Models can still
    follow malicious instructions in files; inspect proposed changes and commands. A write to

@@ -270,21 +270,29 @@ A command of the allowlist runs whatever the project says (`make test`, `npm run
 | Project | Reads all of it. Does not write in `.git`, in the files that run code later (`.vscode/`, `.mcp.json`, `.husky/`, the hooks folder…) nor in the ones that instruct an agent (`AGENTS.md`…) |
 | `/tmp` | One of the repository's own, kept between commands and shared by its worktrees. It starts empty, so the first run can be slower |
 | Everything else on the disk | Read-only. `/mnt`, `/media` and `/var/tmp` look empty |
-| Docker, D-Bus, `systemd --user`, tmux, the ssh agent | Out of reach |
-| Network | Open, `127.0.0.1` included |
+| Docker, D-Bus, `systemd --user`, tmux, the ssh agent | Out of reach, with the rest of `/run` |
+| Network (0.19.0, [ADR-008](decisoes.md)) | Its own. A server that the command opens works. The internet, the local network, the X11 desktop and the services of this machine are closed; a database, or any other, is opened by you |
 
 - **An approved command is not isolated,** nor is any of them at the Full level of a host: somebody already said yes.
-- **Leaving it is a question.** When the isolation seems to be what made a command fail, or it hit the time limit, the model is told, and
-  can repeat it with `outside_sandbox: true`. That always asks: no «Sempre» or `t` covers it. The answer is good for that exact line
-  until `anna` exits. With `-p` there is nobody to ask, and it is refused.
+- **More than that is a question.** When the isolation seems to be what made a command fail, the model is told, and can repeat it with
+  `outside_sandbox: true`. You are then asked for the least that fits what the command tried: to open the port of a service of this
+  machine, and the card says which program listens there; to use the network, with your files still out of sight; or, when it was
+  neither, to run outside. That always asks: no «Sempre» or `t` covers it. A port stays open for the project
+  (`~/.shvia-code/ports.toml`: erase it there to close it), unless it is one of those that the system hands out. The other two are good
+  for that exact line until `anna` exits. With `-p` there is nobody to ask, and it is refused.
+- **Downloads.** A build that downloads dependencies by itself fails in there. The command that only downloads, such as `cargo fetch` or
+  `npm install`, asks for approval as always, and what comes after it runs isolated.
 - **Settings**, in `config.toml` and never in the project: `sandbox = "off"` (or `SHVIA_SANDBOX=off`); `sandbox_read` and `sandbox_write`,
   lists of more folders to read or to write to (`sandbox_read = ["~/code/my-library"]`). A build folder shared in the home, such as
   Cargo's `target-dir`, needs `sandbox_write`, or each run builds from scratch. It is also a way from one project to another.
+  `sandbox_ports = [3307]`, or `"all"`, opens services of this machine to every project with no question; one that listens on a file
+  goes by its path. `sandbox_network = "open"` leaves the network as it was in 0.18.0.
 - **Without bubblewrap,** or where the system does not allow it, commands run as before and a warning says so, once. `anna config`
-  shows the state. It costs about 60 ms per command.
-- **What it does not stop:** sending over the network what the command can read, the project's `.env` included; reading what is outside
-  the home folder; leaving code in the project that runs later, when you run the project; and, on an X11 desktop, reaching the
-  screen and the keyboard. macOS and Windows have none of this yet.
+  shows the state. Where only the network cannot be isolated, the files still are, and the warning is about the network. It costs about
+  70 ms per command.
+- **What it does not stop:** reading what is outside the home folder; leaving code in the project that runs later, when you run the
+  project or when a server of yours reloads it; using a port that you opened; and, in a virtual machine (WSL 2 included), talking to the
+  host through VM sockets. macOS and Windows have none of this yet.
 
 #### Stopping the turn (0.14.0)
 

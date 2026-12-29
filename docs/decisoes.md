@@ -246,8 +246,8 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   product, and refusing the automatic list without it would send everything to cards. When the isolation exists and fails for one
   command, that command does not run.
 - **Not covered, and known:**
-  - The network. It is the next stage, and it also closes the abstract sockets: today an X11 desktop answers an isolated command
-    (measured), which can see the screen and type.
+  - The network, which also closes the abstract sockets: with it open, an X11 desktop answers an isolated command (measured), which can
+    see the screen and type. Closed in 0.19.0 ([ADR-008](#adr-008--what-runs-with-no-card-has-a-network-of-its-own-and-the-person-opens-the-rest-linux)).
   - What is outside the home folder, and the project's own `.env`.
   - The project itself stays writable: what a command leaves in it can run when the person runs the project.
   - A protected name that is a symbolic link can be swapped for another file.
@@ -259,3 +259,41 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 - **Consequences:** a host that confines `anna` by itself sets `SHVIA_SANDBOX=off` (the Workspace, before it takes this version). A
   Desktop package that brings this version should recommend `bubblewrap`. The page can give `outside_sandbox` a text of its own; until
   then it shows the card of a destructive command, with the reason written on it.
+
+## ADR-008 — What runs with no card has a network of its own, and the person opens the rest (Linux)
+
+- **Data:** 29/12/2026 · **Status:** Proposto (0.19.0, PR for review)
+- **Context:** after ADR-007 a command with no card sees only the project, and could still send it away, the `.env` included. The same
+  network reaches the other programs of the machine. One development machine had 78 ports open on `127.0.0.1`: Ollama, which fetches
+  from whatever address it is given, a server that drives a browser, remote desktops. An X11 desktop listens on an abstract socket,
+  which is no file to hide. On the other hand, tests do use one of those ports: the database.
+- **Decision 1 — a network of its own, with nothing in it but the command.** The servers that a test opens work as before.
+- **Decision 2 — the person opens a service of this machine, by the port, for the project, and it stays open.** The alternative was to
+  leave `127.0.0.1` open by default, and that is a way out that takes no trick. It costs one question for each port and project. The
+  answer is kept (`~/.shvia-code/ports.toml`) because a suite with a database runs all day, and an agent left working should not stop
+  for it every morning. A port of the range that the system hands out is good for the session only: tomorrow it is another program's.
+- **Decision 3 — what was missing is known, not guessed.** `anna` is the first program to run inside. It listens there where each service
+  listens out here, hands those sockets to the `anna` outside, and becomes the command. The one outside answers, joins the two ends if
+  that service is open, and otherwise hangs up and remembers. The kernel's own counters of that network say whether the command tried to
+  leave it. So the card names the port and who listens there; the reason, on the same card, is written by the model.
+- **Decision 4 — the model asks for one thing, and the person is asked for the least that fits.** `outside_sandbox: true` only counts
+  after the command failed in there. The question is then about what that run tried: the ports; or the network, for that line, with the
+  files still isolated; or, when it tried neither, to run outside, as in ADR-007.
+- **Decision 5 — `/run` is out of sight as a whole.** ADR-007 covered a list of doors in it. With the network closed, whatever listens
+  there is a way out too, the name resolver for one, so what is written is the list of what stays (Decision 2 of ADR-007).
+- **Not covered, and known:**
+  - An open port is open for everything that runs with no card in that project.
+  - Ports below 1024, such as a local web server on 80. Nobody can listen there from inside, so `anna` does not see them being tried: the
+    connection is refused, and the way is to run outside.
+  - Sockets of virtual machines (vsock), which no network of its own covers: in a virtual machine, WSL 2 included, a program may
+    talk to the machine that runs it. sandbox-runtime refuses them with a seccomp filter.
+  - A program of the person that listens on a file outside of `/run`, `/tmp` and the home folder, or inside the project.
+  - What is left in the project, and leaves later in a command that the person approved, or in a server of theirs that reloads when a
+    file changes.
+  - macOS and Windows.
+- **Where it comes from:** closing the network and joining it to the outside through sockets follows
+  [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (Apache-2.0), which keeps relays inside (`socat`) and a proxy
+  that asks for each site. Here the listening sockets go out, so nothing stays inside and there is nothing else to install.
+- **Consequences:** about 13 ms more for each command that runs code, and 70 µs more for each question to a database (measured, 108 to
+  178). A build that downloads by itself fails: the command that only downloads (`cargo fetch`, `npm install`) asks, and what comes after
+  stays isolated. A list of sites that are always allowed is not here; it needs a proxy, and no project asked for it yet.

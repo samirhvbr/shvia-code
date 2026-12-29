@@ -3,6 +3,23 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.0 - Commands that run with no card have a network of their own (Linux)
+
+- What runs isolated since 0.18.0 could still send what it read, the project's `.env` included, and reach every program that listens on
+  `127.0.0.1`. Now it has a network of its own: the servers that a test opens work, and the internet, the local network, an X11 desktop and
+  the services of this machine are closed.
+- A test suite that uses a database asks once for each project. The first run fails, the model asks, and the card says which port it is
+  and which program listens there. The answer is kept in `~/.shvia-code/ports.toml`. `sandbox_ports = [3307]` in the config opens it to
+  every project with no question.
+- A command that needs the internet asks to use the network, with your files still out of sight. Only when it tried neither does it ask
+  to run outside. The model can ask only after the command failed in there: `outside_sandbox` on the first try is ignored.
+- A build that downloads dependencies by itself now fails. `cargo fetch` or `npm install` before it asks as always.
+- `/run` is out of sight as a whole, and not only a list of doors in it. A database that listens on a file there is opened like a port.
+- Settings: `sandbox_ports`, and `sandbox_network = "open"` for the network of 0.18.0. `anna config` shows what is open. What it does not
+  cover is in `docs/ferramentas.md` and ADR-008.
+- For hosts: `preview.sandbox_ports` and `preview.sandbox_network`, next to `preview.outside_sandbox`.
+- Costs about 13 ms more for each command that runs code.
+
 ## 0.18.0 - Commands that run with no card run isolated from the person's files (Linux)
 
 - `make test`, `npm run …`, `cargo test` and the rest of the automatic list still run with no card, and now they run inside bubblewrap:

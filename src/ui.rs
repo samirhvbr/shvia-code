@@ -8,6 +8,7 @@
 use crate::diff;
 use crate::frontend::Frontend;
 use crate::gate::{self, Policy, Preview};
+use crate::isolamento::Abrir;
 use crate::menu::{self, Answer, Item};
 use crate::render::Md;
 use crate::telemetry::Telemetry;
@@ -126,13 +127,16 @@ impl Ui {
             Preview::Diff { path, old, new } => {
                 print!("{}", diff::pretty(path, old, new, term::width(), term::caps()))
             }
-            Preview::Command { command, why, .. } => {
+            Preview::Command { command, why, abrir } => {
                 for (i, l) in command.lines().enumerate() {
                     let lead = if i == 0 { term::gray("$") } else { " ".to_string() };
                     println!("  {lead} {l}");
                 }
                 if !why.is_empty() {
                     println!("  {}", term::gray(&format!("# {why}")));
+                }
+                if let Some(a) = abrir {
+                    println!("  {}", term::yellow(&a.em_palavras()));
                 }
             }
             Preview::Commit { stat, message } => {
@@ -160,16 +164,20 @@ impl Ui {
                 if self.non_interactive {
                     return false;
                 }
-                self.ask(policy, scope, matches!(preview, Preview::Command { fora: true, .. }))
+                self.ask(policy, scope, if let Preview::Command { abrir, .. } = preview { *abrir } else { None })
             }
         }
     }
 
     /// Pergunta ao dev. No terminal é o menu de setas; sem terminal, a linha no stdin de sempre.
     /// Esc, Ctrl-C e erro do terminal são "não".
-    fn ask(&mut self, policy: Policy, scope: &str, fora: bool) -> bool {
+    fn ask(&mut self, policy: Policy, scope: &str, abrir: Option<&Abrir>) -> bool {
         let destructive = policy == Policy::Always;
-        let question = if fora { "Rodar FORA do isolamento, agora e sempre que este comando se repetir nesta sessão?".into() } else { question_for(scope, destructive) };
+        let question = match abrir {
+            Some(Abrir::Portas(_)) => "Abrir isso para os comandos que rodam sem aprovação?".into(),
+            Some(_) => "Rodar assim, agora e sempre que este comando se repetir nesta sessão?".into(),
+            None => question_for(scope, destructive),
+        };
         // Destrutivo abre em "Não": o Enter distraído recusa. "Tudo nesta sessão" não existe aqui.
         let (items, default): (Vec<Item>, usize) = if destructive {
             (vec![Item { label: "Sim, executar", hotkeys: "sy" }, Item { label: "Não", hotkeys: "n" }], 1)
@@ -202,8 +210,8 @@ impl Ui {
                 false
             }
             Answer::Unavailable => {
-                if fora {
-                    matches!(gate::ask("  FORA DO ISOLAMENTO — confirmar? [s]im / [n]ão > "), 'S' | 's')
+                if let Some(a) = abrir {
+                    matches!(gate::ask(&format!("  {} — confirmar? [s]im / [n]ão > ", a.em_palavras())), 'S' | 's')
                 } else if destructive {
                     matches!(gate::ask("  AÇÃO DESTRUTIVA — confirmar? [s]im / [n]ão > "), 'S' | 's')
                 } else {
@@ -380,8 +388,8 @@ mod tests_sempre {
     #[test]
     fn session_approval_never_covers_a_catastrophic_command() {
         let mut ui = Ui { non_interactive: true, ..Ui::allowing(&["bash"]) };
-        let comum = Preview::Command { command: "make lint", why: "", fora: false };
-        let catastrofica = Preview::Command { command: "cp disk.img /dev/sdb", why: "", fora: false };
+        let comum = Preview::Command { command: "make lint", why: "", abrir: None };
+        let catastrofica = Preview::Command { command: "cp disk.img /dev/sdb", why: "", abrir: None };
         assert!(ui.decide(Policy::Confirm, "bash", &comum));
         assert!(!ui.decide(Policy::Confirm, "bash", &catastrofica));
     }

@@ -1930,15 +1930,18 @@ mod tests {
             fe.politicas.pop()
         };
         for caminho in [".vscode/tasks.json", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".claude/settings.json",
-            "app/.idea/workspace.xml", ".envrc", ".VSCode/launch.json", "app/../.vscode/settings.json", "lefthook.yml",
-            // The same files to a Mac's disk (`ſ` is `s`, `ﬁ` is `fi`) and to Windows (dots, spaces and a stream at the end).
-            ".mcp.jſon", ".gitconﬁg", "AGENTſ.md", ".vſcode/x.json", ".mcp.json. ", ".envrc::$DATA"] {
+            "app/.idea/workspace.xml", ".envrc", ".VSCode/launch.json", "app/../.vscode/settings.json", "lefthook.yml"] {
             // On a case-sensitive disk `.VSCode` is another folder, which has to exist to be written to.
             std::fs::create_dir_all(root.join(caminho).parent().unwrap()).unwrap();
             assert_eq!(politica(caminho), Some(Policy::Always), "{caminho}");
         }
         for caminho in ["tasks.json", ".vscode.md", "husky.rs", ".claude/worktrees/x/a.rs", ".claude/notas.md", "mcp.json"] {
             assert_eq!(politica(caminho), Some(Policy::Confirm), "{caminho}");
+        }
+        // The same files to a Mac's disk (`ſ` is `s`, `ﬁ` is `fi`) and to Windows (dots, spaces and a stream at the end). Asked
+        // directly: on those disks a write here would find the file of the first loop.
+        for caminho in [".mcp.jſon", ".gitconﬁg", "AGENTſ.md", ".vſcode/x.json", ".mcp.json. ", ".envrc::$DATA"] {
+            assert_eq!(politica_de_escrita(&root, caminho, &root.join(caminho)), Policy::Always, "{caminho}");
         }
         #[cfg(unix)]
         {

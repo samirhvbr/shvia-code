@@ -29,6 +29,8 @@ mod orquestrador;
 mod papel;
 mod plano;
 mod project;
+#[cfg(target_os = "linux")]
+mod rede;
 mod render;
 mod runner;
 mod session;
@@ -158,6 +160,9 @@ enum SessionAction {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Inside the isolation, the first program to run is this one: it prepares the network and becomes the command.
+    #[cfg(target_os = "linux")]
+    rede::porteiro();
     let cli = Cli::parse();
     let mut cfg = Config::load(cli.url.clone())?;
     if let Some(m) = cli.model.clone() {
@@ -655,12 +660,25 @@ fn print_config(cfg: &Config) {
     println!(
         "isolam.: {}",
         match isolamento::estado() {
-            isolamento::Estado::Ativo => "ligado — o que roda sem a sua aprovação só grava no projeto e não vê a sua pasta pessoal".to_string(),
+            isolamento::Estado::Ativo(_) => "ligado — o que roda sem a sua aprovação só grava no projeto e não vê a sua pasta pessoal".to_string(),
             isolamento::Estado::Desligado => "desligado (`sandbox` no config ou SHVIA_SANDBOX)".to_string(),
             isolamento::Estado::Indisponivel(motivo) => format!("INDISPONÍVEL — {motivo}"),
             isolamento::Estado::SemSuporte => "só no Linux, por enquanto".to_string(),
         }
     );
+    if let isolamento::Estado::Ativo(rede) = isolamento::estado() {
+        let rede = match (rede, isolamento::portas_abertas()) {
+            (isolamento::Rede::Aberta, _) => "aberta para o que roda isolado (`sandbox_network` no config)".to_string(),
+            (isolamento::Rede::NaoFecha(motivo), _) => format!("ABERTA para o que roda isolado — {motivo}"),
+            (_, isolamento::Portas::Todas) => "fechada para o que roda isolado, menos os serviços desta máquina (`sandbox_ports` no config)".to_string(),
+            (_, isolamento::Portas::So(nomes)) if nomes.is_empty() => "fechada para o que roda isolado".to_string(),
+            (_, isolamento::Portas::So(nomes)) => format!(
+                "fechada para o que roda isolado, menos {} (config ou ~/.shvia-code/ports.toml)",
+                nomes.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        };
+        println!("rede   : {rede}");
+    }
     println!("config : {}", Config::path().map(|p| p.display().to_string()).unwrap_or_default());
     // A tabela de roteamento do orquestrador é estática justamente pra ser
     // auditável — então ela tem que aparecer aqui.

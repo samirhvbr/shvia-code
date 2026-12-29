@@ -1,5 +1,5 @@
-//! A command that runs without anybody approving it runs isolated from the person's files (0.18.0, ADR-007). Linux, through
-//! bubblewrap; elsewhere, and without it, everything runs as before.
+//! A command that runs without anybody approving it runs isolated from the person's files (0.18.0, ADR-007) and from the network
+//! (0.19.0, ADR-008). Linux, through bubblewrap; elsewhere, and without it, everything runs as before.
 //!
 //! `make test`, `npm test` and `cargo test` run on their own, and they run whatever the project says. Measured on 29/12/2026 with
 //! `anna` 0.17.0 and a made-up project: with no card, a test read a secret outside the project, wrote outside it, planted a git
@@ -9,23 +9,28 @@
 //!   tools of the real one, read-only (`FERRAMENTAS`). Other projects, other disks, keys and logins are not there.
 //! - **Writes** stay in the project, in a `/tmp` of the repository's own and where the person's config says. In the project, not in
 //!   `.git`, in the files that run code later (`guard::roda_depois`) nor in the ones that instruct an agent.
-//! - **No way to the person's session.** Read-only files alone are not enough: `systemd-run --user`, a tmux server or Docker run a
-//!   command outside for whoever can reach their sockets (measured). Those of `/run` are covered, and `/tmp` is another one.
+//! - **No network** but its own loopback (`rede`). A service of this machine, such as a database, is opened by the person, once for
+//!   each project.
+//! - **No way to the person's session.** `systemd-run --user`, a tmux server or Docker run a command outside for whoever can reach
+//!   their sockets (measured). They live in `/run`, in `/tmp`, in the home folder and in the network, and none of those is there.
 //!
-//! What it is not: the network stays open, so what a command can read it can send, the project's own `.env` included, and an X11
-//! desktop still answers it, through an abstract socket (measured). What is outside the home folder stays readable. The project
-//! stays writable, so what is left there can run when somebody runs the project. It is a limit on files, not a boundary against
-//! code written to get out.
+//! What it is not: the project stays writable, so what is left there can run when somebody runs the project, with the network open.
+//! What is outside the home folder stays readable. It is a limit on what a command reaches, not a boundary against code that breaks the
+//! kernel.
 //!
 //! The shape follows anthropics/sandbox-runtime (`linux-sandbox-utils.ts`, Apache-2.0).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
-/// The person's settings: `sandbox`, `sandbox_read` and `sandbox_write` in the config, `SHVIA_SANDBOX=off` in the environment. Never
-/// read from the project, which is what is being isolated.
+#[cfg(target_os = "linux")]
+pub use linux::Jaula;
+#[cfg(target_os = "linux")]
+use crate::rede;
+
+/// The person's settings: `sandbox`, `sandbox_read`, `sandbox_write`, `sandbox_ports` and `sandbox_network` in the config,
+/// `SHVIA_SANDBOX=off` in the environment. Never read from the project, which is what is being isolated.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Ajuste {
@@ -34,12 +39,28 @@ pub struct Ajuste {
     pub le: Vec<PathBuf>,
     /// Folders outside the project a command may write to (a shared build folder, a compiler cache).
     pub grava: Vec<PathBuf>,
+    /// Services of this machine that the commands of any project may use.
+    pub portas: Portas,
+    pub rede_aberta: bool,
+}
+
+/// Services of this machine, by the port, or by the file they listen on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Portas {
+    Todas,
+    So(BTreeSet<String>),
+}
+
+impl Default for Portas {
+    fn default() -> Self {
+        Portas::So(BTreeSet::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum Estado {
-    Ativo,
+    Ativo(Rede),
     Desligado,
     /// The reason, for the person.
     Indisponivel(String),
@@ -48,11 +69,79 @@ pub enum Estado {
     SemSuporte,
 }
 
+/// Of what runs isolated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum Rede {
+    Fechada,
+    /// By the person's config.
+    Aberta,
+    /// The files are isolated and the network could not be, for this reason.
+    NaoFecha(String),
+}
+
+/// What a person can open to a command that failed in there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum Abrir {
+    /// Services of this machine that it tried: for the project, from now on.
+    Portas(BTreeSet<String>),
+    /// The network, for this line, until `anna` exits. The files stay isolated.
+    Rede,
+    /// It runs outside: this line, until `anna` exits.
+    Tudo,
+}
+
+impl Abrir {
+    /// What the yes is about, for the card.
+    pub fn em_palavras(&self) -> String {
+        match self {
+            Abrir::Portas(nomes) if nomes.iter().all(|n| duravel(n)) => format!("abrir {}, para os comandos deste projeto", lista_de_portas(nomes)),
+            Abrir::Portas(nomes) => format!("abrir {}, até o fim da sessão", lista_de_portas(nomes)),
+            Abrir::Rede => "com a rede aberta, até o fim da sessão".into(),
+            Abrir::Tudo => "fora do isolamento, até o fim da sessão".into(),
+        }
+    }
+}
+
+/// `a porta 3307 (docker-proxy) desta máquina`, `as portas 3307 (docker-proxy), 6379 (redis) desta máquina`.
+fn lista_de_portas(nomes: &BTreeSet<String>) -> String {
+    #[cfg(target_os = "linux")]
+    let quem = rede::quem(nomes);
+    #[cfg(not(target_os = "linux"))]
+    let quem = BTreeMap::<String, String>::new();
+    let com_quem = |n: &String| quem.get(n).map_or(n.clone(), |q| format!("{n} ({q})"));
+    let lista = nomes.iter().map(com_quem).collect::<Vec<_>>().join(", ");
+    let tipo = match nomes.first() {
+        Some(n) if nomes.len() == 1 && n.starts_with('/') => "o soquete",
+        Some(_) if nomes.len() == 1 => "a porta",
+        _ => "as portas",
+    };
+    format!("{tipo} {lista} desta máquina")
+}
+
 static INICIO: OnceLock<(Ajuste, PathBuf)> = OnceLock::new();
 static ESTADO: OnceLock<Estado> = OnceLock::new();
-/// Command lines the person let run outside, until `anna` exits. A suite that needs Docker would otherwise ask at every run, and a
-/// question that always comes is one that nobody reads.
-static LIBERADAS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// What happened to each command line, until `anna` exits.
+#[derive(Default)]
+struct Sessao {
+    /// The person let them run outside. A suite that needs Docker would otherwise ask at every run, and a question that always comes is one
+    /// that nobody reads.
+    fora: BTreeSet<String>,
+    /// The person let them use the network.
+    com_rede: BTreeSet<String>,
+    /// Services of this machine that are not worth remembering (`duravel`).
+    portas: BTreeSet<String>,
+    /// They failed isolated, and this is what they missed.
+    falhou: BTreeMap<String, Abrir>,
+}
+
+static SESSAO: LazyLock<Mutex<Sessao>> = LazyLock::new(Mutex::default);
+
+fn sessao() -> MutexGuard<'static, Sessao> {
+    SESSAO.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Called once, at start-up. A process that never calls it (the unit tests) isolates nothing.
 pub fn iniciar(ajuste: Ajuste, raiz: &Path) {
@@ -73,116 +162,113 @@ pub fn estado() -> &'static Estado {
 }
 
 pub fn ativo() -> bool {
-    *estado() == Estado::Ativo
+    matches!(estado(), Estado::Ativo(_))
+}
+
+/// Neither the config nor the system leaves the network open to what runs isolated.
+pub fn rede_fechada() -> bool {
+    *estado() == Estado::Ativo(Rede::Fechada)
+}
+
+/// What a command gets in there, for the model.
+pub fn limites(rede_fechada: bool) -> String {
+    let rede = if rede_fechada { ", não usa a rede" } else { "" };
+    format!(
+        "só grava no projeto e em um /tmp à parte, não altera o .git{rede} e não vê a pasta pessoal (só as ferramentas de desenvolvimento), \
+         outros projetos, o Docker nem a sessão do desktop"
+    )
 }
 
 /// Does this line, of the automatic list, run isolated?
 pub fn isola(linha: &str) -> bool {
-    ativo() && !LIBERADAS.lock().is_ok_and(|l| l.contains(linha))
+    ativo() && !sessao().fora.contains(linha)
 }
 
-/// The person said yes to this line running outside.
-pub fn liberar(linha: &str) {
-    if let Ok(mut l) = LIBERADAS.lock() {
-        l.insert(linha.to_string());
-    }
+/// What to ask the person for, when the model wants more for this line. `None` while it has not failed isolated: it may not need anything.
+pub fn falta(linha: &str) -> Option<Abrir> {
+    sessao().falhou.get(linha).cloned()
 }
 
-/// One command's isolation, dropped after the command.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub struct Jaula {
-    programa: PathBuf,
-    args: Vec<std::ffi::OsString>,
-    roda_codigo: bool,
-    #[cfg(target_os = "linux")]
-    fim: crate::fim::Fim,
-    /// Out of sight, except for `visiveis`.
-    escondidas: Vec<PathBuf>,
-    visiveis: Vec<PathBuf>,
-}
-
-impl Jaula {
-    /// `sh -c <linha>`, inside. Once.
-    pub fn comando(&mut self, linha: &str) -> Command {
-        // A command that only reads runs the system's `ls`, and not one that the project has: this one is not held back from as much.
-        let novo = if self.roda_codigo { crate::subprocess::da_pessoa } else { crate::subprocess::command };
-        let mut c = novo(&self.programa);
-        // The temporary folder is the one mounted on /tmp.
-        for v in ["TMPDIR", "TMP", "TEMP"] {
-            c.env_remove(v);
+/// The person said yes.
+pub fn abrir(linha: &str, o_que: &Abrir) {
+    let mut s = sessao();
+    match o_que {
+        Abrir::Tudo => drop(s.fora.insert(linha.into())),
+        Abrir::Rede => drop(s.com_rede.insert(linha.into())),
+        Abrir::Portas(nomes) => {
+            let (ficam, passam): (Vec<_>, Vec<_>) = nomes.iter().cloned().partition(|n| duravel(n));
+            s.portas.extend(passam);
+            #[cfg(target_os = "linux")]
+            if let Err(ficam) = linux::guardar_portas(ficam) {
+                s.portas.extend(ficam);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = ficam;
         }
-        // The home folder does not last, and this `/tmp` does. Without a cache that does, Go rebuilds everything, npm downloads again, and
-        // it asks the network for its own latest version at every run.
-        c.env("GOCACHE", "/tmp/go-build").env("npm_config_cache", "/tmp/npm").env("npm_config_update_notifier", "false");
-        #[cfg(target_os = "linux")]
-        self.fim.acompanhar(&mut c);
-        c.args(&self.args).args(["sh", "-c", linha]);
-        c
     }
+}
 
-    /// Ends what the command left running in there, which may still hold its output open.
-    pub fn encerrar(&mut self) {
-        #[cfg(target_os = "linux")]
-        self.fim.esvaziar();
-    }
+/// A port of the range that the system gives to whoever asks for any is another program's tomorrow, so a yes for it does not last.
+fn duravel(nome: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    return !rede::passageira(nome);
+    #[cfg(not(target_os = "linux"))]
+    return !nome.is_empty();
+}
 
-    /// Did the isolation make this command fail? Only a guess, from what it printed.
-    pub fn pode_ter_barrado(&self, saida: &str) -> bool {
-        const SINAIS: &[&str] = &[
-            // A write in `.git`, in a protected name or outside the project; the last two are that name replaced by a rename.
-            "Read-only file system", "Sistema de arquivos somente para leitura", "EROFS",
-            "Device or resource busy", "Dispositivo ou recurso está ocupado",
-            "docker.sock", "Cannot connect to the Docker daemon",
-            "Failed to connect to bus", "Failed to connect to user scope bus",
-            // No keys and no logins. In here ssh also sees its own system files as somebody else's.
-            "Could not read from remote repository", "Host key verification failed", "Permission denied (publickey",
-            "Bad owner or permissions on /etc/ssh", "gh auth login", "ENEEDAUTH",
-            // Chromium wants a sandbox of its own, which does not open inside another.
-            "No usable sandbox", "sandboxing failed",
-            "bwrap: ",
-        ];
-        SINAIS.iter().any(|s| saida.contains(s)) || self.cita_escondido(saida)
+/// The services of this machine that the commands of this project may use, for `anna config`.
+pub fn portas_abertas() -> Portas {
+    #[cfg(target_os = "linux")]
+    if let Some((ajuste, raiz)) = INICIO.get() {
+        return linux::portas_abertas(ajuste, raiz);
     }
-
-    /// Does it name a file that is there, but not in here? `failed to read /home/x/lib/Cargo.toml: No such file or directory`.
-    fn cita_escondido(&self, saida: &str) -> bool {
-        self.escondidas.iter().filter_map(|e| e.to_str()).any(|e| {
-            saida.match_indices(&format!("{e}/")).take(200).any(|(i, _)| {
-                let fim = |c: char| c.is_whitespace() || "'\"`:;,()[]<>".contains(c);
-                let p = Path::new(saida[i..].split(fim).next().unwrap_or_default());
-                p.exists() && !self.visiveis.iter().any(|v| p.starts_with(v) || v.starts_with(p))
-            })
-        })
-    }
+    Portas::default()
 }
 
 /// The isolation for one command in this project. An error is not a reason to run without it. `roda_codigo`: the command runs code
 /// of the project, and does not only read.
-pub fn jaula(raiz: &Path, roda_codigo: bool) -> Result<Jaula, String> {
+pub fn jaula(raiz: &Path, linha: &str, roda_codigo: bool) -> Result<Jaula, String> {
     #[cfg(target_os = "linux")]
     if let Some((ajuste, _)) = INICIO.get() {
-        return linux::montar(ajuste, raiz, roda_codigo);
+        let com_rede = !rede_fechada() || sessao().com_rede.contains(linha);
+        let uso = if roda_codigo { linux::Uso::Codigo } else { linux::Uso::Leitura };
+        return linux::montar(ajuste, raiz, uso, com_rede).inspect_err(|_| drop(sessao().falhou.insert(linha.into(), Abrir::Tudo)));
     }
-    let _ = (raiz, roda_codigo);
+    let _ = (raiz, linha, roda_codigo);
     Err("não há isolamento aqui".into())
 }
 
-/// What the model gets with that failure, so that it does not go around in circles.
-pub const DICA: &str = "[isolado] Este comando roda sem ninguém aprovar, por isso só grava no projeto e em um /tmp à parte, não altera \
-     o .git e não vê a pasta pessoal (só as ferramentas de desenvolvimento), outros projetos, o Docker nem a sessão do desktop. Se foi \
-     isso que o fez falhar, ou demorar (na primeira vez esse /tmp está vazio, sem os caches), repita com outside_sandbox=true e diga em \
-     why o motivo: a pessoa decide.";
+/// Where there is no isolation, there is never one of these.
+#[cfg(not(target_os = "linux"))]
+pub enum Jaula {}
+
+#[cfg(not(target_os = "linux"))]
+impl Jaula {
+    pub fn comando(&mut self, _linha: &str) -> std::process::Command {
+        match *self {}
+    }
+
+    pub fn encerrar(&mut self) {
+        match *self {}
+    }
+
+    pub fn terminou(&self, _linha: &str, _passou: bool, _saida: &str) -> Option<String> {
+        match *self {}
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{Ajuste, Estado, Jaula};
+    use super::{limites, lista_de_portas, sessao, Abrir, Ajuste, Estado, Portas, Rede};
     use crate::fim::{nossa, vazia, Fim};
-    use crate::{guard, subprocess, tools::eh_arquivo_de_instrucao};
-    use std::collections::BTreeSet;
+    use crate::{guard, rede, subprocess, tools::eh_arquivo_de_instrucao};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::ffi::{OsStr, OsString};
     use std::hash::{DefaultHasher, Hash, Hasher};
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     use std::path::{Component, Path, PathBuf};
+    use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// What builds and tests run with, in the home folder. The rest of it is out of sight: a list of what to hide would have to know
@@ -216,16 +302,14 @@ mod linux {
         "GIT_SSL_CAINFO",
     ];
 
-    /// What in `/run` runs commands for whoever reaches it, or opens the person's session and disks. `systemd/resolve` comes back
-    /// below: the name resolution of many distributions goes through it.
-    const PORTAS: &[&str] = &[
-        "user", "systemd", "dbus", "docker.sock", "docker", "containerd", "podman", "crio", "buildkit", "libvirt", "lxd", "lxc", "incus",
-        "multipass_socket", "php", "screen", "tmux", "snapd.socket", "snapd-snap.socket", "gdm", "gdm3", "lightdm", "sddm", "host", "WSL",
-        "media", "mount", "secrets", "credentials",
-    ];
+    /// What a program of the system needs from `/run`: NixOS keeps its programs and its graphics driver there. The rest of `/run` is where
+    /// programs listen, and whoever reaches Docker, `systemd --user`, D-Bus or tmux there runs commands outside, or asks the network
+    /// for something. The resolver's configuration comes in by itself (`da_pessoa`).
+    const DE_RUN: &[&str] =
+        &["/run/current-system", "/run/booted-system", "/run/wrappers", "/run/opengl-driver", "/run/opengl-driver-32"];
 
-    /// Out of sight with the home folder: other disks, what programs leave in `/var/tmp`, and the same kind of door outside `/run`.
-    const OUTRAS: &[&str] = &["/mnt", "/media", "/var/tmp", "/var/snap", "/var/lib/lxd", "/var/lib/incus"];
+    /// Out of sight with the home folder: where programs listen, other disks, and what programs leave in `/var/tmp`.
+    const OUTRAS: &[&str] = &["/run", "/var/run", "/mnt", "/media", "/var/tmp", "/var/snap", "/var/lib/lxd", "/var/lib/incus"];
 
     /// In a `/dev` of its own the graphics card and the virtual machines are missing, and a test that uses them would change its
     /// result without a word.
@@ -237,22 +321,136 @@ mod linux {
     /// `--disable-userns` came in bubblewrap 0.8. Without it a program can make a namespace of its own and undo mounts there.
     static SEM_USERNS_NOVO: AtomicBool = AtomicBool::new(true);
 
+    /// What the isolation is for: to see whether it works here, a command that only reads, or one that runs code of the project.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Uso {
+        Ensaio,
+        Leitura,
+        Codigo,
+    }
+
     pub fn experimentar(ajuste: &Ajuste, raiz: &Path) -> Estado {
         let mut motivo = String::new();
-        for sem_novo in [true, false] {
-            SEM_USERNS_NOVO.store(sem_novo, Ordering::Relaxed);
-            let saida = match montar(ajuste, raiz, false) {
-                Ok(mut j) => j.comando("true").current_dir("/").output(),
-                Err(e) => return Estado::Indisponivel(e),
-            };
-            match saida {
-                Ok(o) if o.status.success() => return Estado::Ativo,
-                Ok(o) if motivo.is_empty() => motivo = String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("bwrap falhou").into(),
-                Ok(_) => {}
-                Err(e) => return Estado::Indisponivel(format!("não consegui rodar o bubblewrap: {e}")),
+        let mut testar = |com_rede: bool| {
+            for sem_novo in [true, false] {
+                SEM_USERNS_NOVO.store(sem_novo, Ordering::Relaxed);
+                let erro = match montar(ajuste, raiz, Uso::Ensaio, com_rede).map(|mut j| j.comando("true").current_dir("/").output()) {
+                    Ok(Ok(o)) if o.status.success() => return true,
+                    Ok(Ok(o)) => String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("bwrap falhou").into(),
+                    Ok(Err(e)) => format!("não consegui rodar o bubblewrap: {e}"),
+                    Err(e) => e,
+                };
+                if motivo.is_empty() {
+                    motivo = erro;
+                }
             }
+            false
+        };
+        if !ajuste.rede_aberta && testar(false) {
+            return Estado::Ativo(Rede::Fechada);
+        }
+        // Some systems allow the rest, and refuse a network of its own.
+        if testar(true) {
+            return Estado::Ativo(if ajuste.rede_aberta { Rede::Aberta } else { Rede::NaoFecha(motivo) });
         }
         Estado::Indisponivel(motivo)
+    }
+
+    /// One command's isolation, dropped after the command.
+    pub struct Jaula {
+        programa: PathBuf,
+        args: Vec<OsString>,
+        roda_codigo: bool,
+        fim: Fim,
+        /// Out of sight, except for `visiveis`.
+        escondidas: Vec<PathBuf>,
+        visiveis: Vec<PathBuf>,
+        com_rede: bool,
+        /// What joins it to the services of this machine, and what goes inside as standard input for that.
+        ponte: Option<rede::Ponte>,
+        canal: Option<OwnedFd>,
+    }
+
+    impl Jaula {
+        /// `sh -c <linha>`, inside. Its standard input is taken: do not set another.
+        pub fn comando(&mut self, linha: &str) -> Command {
+            // A command that only reads runs the system's `ls`, and not one that the project has: this one is not held back from as much.
+            let novo = if self.roda_codigo { subprocess::da_pessoa } else { subprocess::command };
+            let mut c = novo(&self.programa);
+            // The temporary folder is the one mounted on /tmp.
+            for v in ["TMPDIR", "TMP", "TEMP"] {
+                c.env_remove(v);
+            }
+            // The home folder does not last, and this `/tmp` does. Without a cache that does, Go rebuilds everything, npm downloads again,
+            // and it asks the network for its own latest version at every run.
+            c.env("GOCACHE", "/tmp/go-build").env("npm_config_cache", "/tmp/npm").env("npm_config_update_notifier", "false");
+            c.stdin(self.canal.take().map_or_else(Stdio::null, Stdio::from));
+            self.fim.acompanhar(&mut c);
+            c.args(&self.args).args(["sh", "-c", linha]);
+            c
+        }
+
+        /// Ends what the command left running in there, which may still hold its output open.
+        pub fn encerrar(&mut self) {
+            self.fim.esvaziar();
+        }
+
+        /// After the command: when the isolation may be what made it fail, what to tell the model. What it missed is remembered, and is what
+        /// the person is asked for if the model wants it (`falta`).
+        pub fn terminou(&self, linha: &str, passou: bool, saida: &str) -> Option<String> {
+            if passou {
+                sessao().falhou.remove(linha);
+                return None;
+            }
+            let (portas, saiu) = self.ponte.as_ref().map(rede::Ponte::tentou).unwrap_or_default();
+            let mut tentou = String::new();
+            if !portas.is_empty() {
+                tentou += &format!(" Ele tentou usar {}, e isso fica fora do alcance.", lista_de_portas(&portas));
+            }
+            if saiu {
+                // A download that a build does by itself also needs to write in a tool's folder. The command that only downloads asks, and
+                // what comes after it stays isolated.
+                tentou += " Ele tentou sair para a rede; se era para baixar dependências, rode o comando que só baixa (cargo fetch, npm install).";
+            }
+            let faltou = if !portas.is_empty() { Abrir::Portas(portas) } else if saiu { Abrir::Rede } else { Abrir::Tudo };
+            let avisa = faltou != Abrir::Tudo || self.pode_ter_barrado(saida);
+            sessao().falhou.insert(linha.into(), faltou);
+            avisa.then(|| format!(
+                "[isolado] Este comando roda sem ninguém aprovar, por isso {}.{tentou} Se foi o isolamento que o fez falhar, ou demorar (na \
+                 primeira vez esse /tmp está vazio, sem os caches), repita o MESMO comando com outside_sandbox=true e diga em why o motivo: \
+                 a pessoa decide.",
+                limites(!self.com_rede)
+            ))
+        }
+
+        /// Only a guess, from what it printed.
+        fn pode_ter_barrado(&self, saida: &str) -> bool {
+            const SINAIS: &[&str] = &[
+                // A write in `.git`, in a protected name or outside the project; the last two are that name replaced by a rename.
+                "Read-only file system", "Sistema de arquivos somente para leitura", "EROFS",
+                "Device or resource busy", "Dispositivo ou recurso está ocupado",
+                "docker.sock", "Cannot connect to the Docker daemon",
+                "Failed to connect to bus", "Failed to connect to user scope bus",
+                // No keys and no logins. In here ssh also sees its own system files as somebody else's.
+                "Could not read from remote repository", "Host key verification failed", "Permission denied (publickey",
+                "Bad owner or permissions on /etc/ssh", "gh auth login", "ENEEDAUTH", "Could not resolve host",
+                // Chromium wants a sandbox of its own, which does not open inside another.
+                "No usable sandbox", "sandboxing failed",
+                "bwrap: ", "\nERRO: timeout de ",
+            ];
+            SINAIS.iter().any(|s| saida.contains(s)) || self.cita_escondido(saida)
+        }
+
+        /// Does it name a file that is there, but not in here? `failed to read /home/x/lib/Cargo.toml: No such file or directory`.
+        fn cita_escondido(&self, saida: &str) -> bool {
+            self.escondidas.iter().filter_map(|e| e.to_str()).any(|e| {
+                saida.match_indices(&format!("{e}/")).take(200).any(|(i, _)| {
+                    let fim = |c: char| c.is_whitespace() || "'\"`:;,()[]<>".contains(c);
+                    let p = Path::new(saida[i..].split(fim).next().unwrap_or_default());
+                    p.exists() && !self.visiveis.iter().any(|v| p.starts_with(v) || v.starts_with(p))
+                })
+            })
+        }
     }
 
     fn uid() -> u32 {
@@ -301,7 +499,7 @@ mod linux {
         let var = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
 
         let xdg = [(".config", base.config_dir()), (".local/share", base.data_dir()), (".cache", base.cache_dir())];
-        let mut escondidas: Vec<PathBuf> = OUTRAS.iter().map(PathBuf::from).chain([casa.clone()]).collect();
+        let mut escondidas: Vec<PathBuf> = OUTRAS.iter().filter_map(|p| Path::new(p).canonicalize().ok()).chain([casa.clone()]).collect();
         escondidas.extend(xdg.iter().map(|(_, d)| d.to_path_buf()).chain(base.state_dir().map(Path::to_path_buf)).map(|d| real(&d)));
         escondidas.retain(|p| p.is_dir());
         escondidas.sort();
@@ -314,7 +512,9 @@ mod linux {
             movido.unwrap_or_else(|| base.home_dir().join(nome))
         };
         let no_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
-        let visiveis = FERRAMENTAS.iter().map(lugar).filter(|p| !tem_senha(p)).chain(VARIAVEIS.iter().filter_map(|v| var(v))).chain(no_path).chain(ajuste.le.clone());
+        let do_sistema = DE_RUN.iter().map(PathBuf::from).chain(Path::new("/etc/resolv.conf").canonicalize());
+        let visiveis = FERRAMENTAS.iter().map(lugar).filter(|p| !tem_senha(p)).chain(VARIAVEIS.iter().filter_map(|v| var(v))).chain(no_path);
+        let visiveis = visiveis.chain(do_sistema).chain(ajuste.le.clone());
         let visiveis = visiveis.map(|p| real(&p)).filter(|p| p.exists() && escondidas.iter().any(|e| p.starts_with(e) && p != e)).collect();
         Ok((escondidas, visiveis))
     }
@@ -388,7 +588,7 @@ mod linux {
         }
     }
 
-    pub fn montar(ajuste: &Ajuste, raiz: &Path, roda_codigo: bool) -> Result<Jaula, String> {
+    pub fn montar(ajuste: &Ajuste, raiz: &Path, uso: Uso, com_rede: bool) -> Result<Jaula, String> {
         let raiz = raiz.canonicalize().map_err(|e| format!("não achei a pasta do projeto: {e}"))?;
         let (escondidas, ferramentas) = da_pessoa(ajuste)?;
         if escondidas.iter().any(|e| e.starts_with(&raiz)) {
@@ -401,21 +601,13 @@ mod linux {
         if SEM_USERNS_NOVO.load(Ordering::Relaxed) {
             a.opcao("--disable-userns");
         }
+        if !com_rede {
+            a.opcao("--unshare-net");
+        }
         a.opcao("--ro-bind / / --dev /dev --proc /proc");
         let dispositivos = std::fs::read_dir("/dev").into_iter().flatten().flatten();
         for e in dispositivos.filter(|e| DISPOSITIVOS.iter().any(|d| e.file_name().to_string_lossy().starts_with(d))) {
             a.em_si("--dev-bind-try", &e.path());
-        }
-        for porta in PORTAS.iter().filter_map(|p| Path::new("/run").join(p).canonicalize().ok()).filter(|p| p.starts_with("/run/")) {
-            if porta.is_dir() {
-                a.vazia(&porta);
-            } else {
-                a.ligar("--ro-bind", Path::new("/dev/null"), &porta);
-            }
-        }
-        a.em_si("--ro-bind-try", Path::new("/run/systemd/resolve"));
-        if Path::new("/run/user").is_dir() {
-            a.opcao(&format!("--perms 0700 --dir /run/user/{}", uid()));
         }
         if raiz.starts_with("/tmp") {
             a.vazia(Path::new("/tmp")); // a kept one could hold a link in the place of a folder above the project
@@ -424,12 +616,13 @@ mod linux {
         }
 
         escondidas.iter().for_each(|p| a.vazia(p));
+        a.opcao(&format!("--perms 0700 --dir /run/user/{}", uid()));
         ferramentas.iter().for_each(|p| a.em_si("--ro-bind-try", p));
         repositorio.iter().filter(|p| !p.starts_with(&raiz)).for_each(|p| a.em_si("--ro-bind", p)); // the one of a worktree
         let abertas: Vec<PathBuf> = [raiz.clone()].into_iter().chain(ajuste.grava.iter().filter_map(|p| p.canonicalize().ok())).collect();
         abertas.iter().for_each(|p| a.em_si("--bind", p));
 
-        let (ha, faltam) = protegidos(&raiz, ganchos, roda_codigo);
+        let (ha, faltam) = protegidos(&raiz, ganchos, uso == Uso::Codigo);
         // An empty folder that is there may be one that another `anna` is still marking as its own.
         let fim = Fim::preparar(faltam.iter().chain(ha.iter().filter(|p| vazia(p)))).map_err(|e| format!("não consegui proteger o projeto: {e}"))?;
         // A mount protects a path only while the folders above it stay put: moving `tools` away and making another gets past the one on
@@ -441,8 +634,62 @@ mod linux {
             a.vazia(p);
             a.0.extend(["--remount-ro".into(), p.into()]);
         }
+        let (mut ponte, mut canal, mut porteiro) = (None, None, Vec::new());
+        if !com_rede && uso != Uso::Leitura {
+            let anna = rede::programa().ok_or("não achei o programa da própria anna")?;
+            a.ligar("--ro-bind", &anna, Path::new(rede::DENTRO));
+            let abertas = abertas_em(ajuste, repositorio.as_ref().unwrap_or(&raiz));
+            let (p, entrada, servicos) = rede::Ponte::nova(&abertas).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
+            porteiro.extend([rede::DENTRO.into(), rede::PORTEIRO.into()]);
+            porteiro.extend(servicos.into_iter().chain(["--".into()]));
+            (ponte, canal) = (Some(p), Some(entrada));
+        }
         a.0.extend(["--chdir".into(), raiz.into()]);
+        a.0.extend(porteiro);
         let visiveis = ferramentas.into_iter().chain(repositorio).chain(abertas).collect();
-        Ok(Jaula { programa, args: a.0, roda_codigo, fim, escondidas, visiveis })
+        Ok(Jaula { programa, args: a.0, roda_codigo: uso == Uso::Codigo, fim, escondidas, visiveis, com_rede, ponte, canal })
+    }
+
+    /// `~/.shvia-code/ports.toml`, next to the sessions: for each repository, the services of this machine that its commands may use.
+    /// The person takes one back by erasing it from there.
+    fn arquivo_de_portas() -> Option<PathBuf> {
+        Some(directories::BaseDirs::new()?.home_dir().join(".shvia-code/ports.toml"))
+    }
+
+    fn portas_guardadas() -> BTreeMap<String, BTreeSet<String>> {
+        let texto = arquivo_de_portas().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        toml::from_str(&texto).unwrap_or_default()
+    }
+
+    fn abertas_em(ajuste: &Ajuste, repositorio: &Path) -> Portas {
+        let Portas::So(do_config) = &ajuste.portas else { return Portas::Todas };
+        let guardadas = portas_guardadas().remove(&*repositorio.to_string_lossy()).unwrap_or_default();
+        Portas::So(do_config.iter().cloned().chain(guardadas).chain(sessao().portas.iter().cloned()).collect())
+    }
+
+    /// Its worktrees share what the person opened, as they share the `/tmp`.
+    fn repositorio_de(raiz: &Path) -> PathBuf {
+        let raiz = raiz.canonicalize().unwrap_or_else(|_| raiz.into());
+        do_git(&raiz).map_or(raiz, |(_, r)| r)
+    }
+
+    pub fn portas_abertas(ajuste: &Ajuste, raiz: &Path) -> Portas {
+        abertas_em(ajuste, &repositorio_de(raiz))
+    }
+
+    /// Gives them back when they could not be kept.
+    pub fn guardar_portas(nomes: Vec<String>) -> Result<(), Vec<String>> {
+        let guardar = || -> Option<()> {
+            let (arquivo, (_, raiz)) = (arquivo_de_portas()?, super::INICIO.get()?);
+            let mut todas = portas_guardadas();
+            todas.entry(repositorio_de(raiz).to_string_lossy().into()).or_default().extend(nomes.iter().cloned());
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(arquivo.parent()?).ok()?;
+            // Whole or not at all: another `anna` may be reading it.
+            let novo = arquivo.with_extension(format!("toml.{}", std::process::id()));
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&novo).ok()?;
+            std::io::Write::write_all(&mut f, toml::to_string(&todas).ok()?.as_bytes()).ok()?;
+            std::fs::rename(&novo, &arquivo).ok()
+        };
+        if nomes.is_empty() { Ok(()) } else { guardar().ok_or(nomes.clone()) }
     }
 }

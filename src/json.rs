@@ -8,6 +8,7 @@ use crate::diff;
 use crate::frontend::Frontend;
 use crate::gate::{Policy, Preview};
 use crate::interrupcao;
+use crate::isolamento::Abrir;
 use crate::nivel;
 use crate::telemetry::Telemetry;
 use crate::types::{Event, ToolCall};
@@ -52,10 +53,16 @@ fn preview_json(p: &Preview) -> Value {
         Preview::Diff { path, old, new } => {
             json!({"kind":"diff","path":path,"diff":diff::unified(path, old, new, false)})
         }
-        Preview::Command { command, why, fora: false } => json!({"kind":"command","command":command,"why":why}),
-        // The reason also says it in words, for a host that does not know the field yet.
-        Preview::Command { command, why, fora: true } => {
-            json!({"kind":"command","command":command,"why":format!("[fora do isolamento, até o fim da sessão] {why}"),"outside_sandbox":true})
+        Preview::Command { command, why, abrir: None } => json!({"kind":"command","command":command,"why":why}),
+        // The reason also says it in words, for a host that does not know the fields yet.
+        Preview::Command { command, why, abrir: Some(a) } => {
+            let mut v = json!({"kind":"command","command":command,"why":format!("[{}] {why}", a.em_palavras())});
+            match a {
+                Abrir::Tudo => v["outside_sandbox"] = json!(true),
+                Abrir::Rede => v["sandbox_network"] = json!(true),
+                Abrir::Portas(nomes) => v["sandbox_ports"] = json!(nomes),
+            }
+            v
         }
         Preview::Commit { stat, message } => json!({"kind":"commit","stat":stat,"message":message}),
     }

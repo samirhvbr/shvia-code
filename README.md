@@ -81,7 +81,7 @@ Writes display a diff and require approval. Shell commands are classified as aut
 confirmation required, or destructive/always confirm. Session approval applies to a
 tool scope. **An approved shell command runs with the account's permissions.** On Linux, with
 bubblewrap installed, the automatic ones (tests, builds) run isolated: they do not see your home
-folder and write only in the project
+folder, do not use the network and write only in the project
 ([details](docs/ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)). One-shot terminal `-p` refuses
 confirmation gates, while automatic tools still run. `--json -p` can ask its host for
 approval and must not be treated as a read-only mode.

@@ -48,7 +48,7 @@ trees, checkpoints, rendering, configuration, statistics and repository document
 guards. The architecture module inventory, the AGENTS/CLAUDE mirror and the SHA pin of
 every workflow action are executable checks. The process-level tests in `tests/` run the
 built binary against a scripted loopback gateway and are compiled only on Unix (they
-isolate `HOME`). `tests/isolation.rs` needs bubblewrap and `make`: without bubblewrap it prints that
+isolate `HOME`). `tests/isolation.rs` needs bubblewrap, `make` and `bash`: without bubblewrap it prints that
 it skipped, and with `SHVIA_EXIGE_ISOLAMENTO=1` it fails. `test.yml` sets that on the runner; in the
 container of the cicd watcher bubblewrap cannot run, and there it skips. Some of its commands try to
 do harm and are not isolated, so they name the test's own folder by its complete path. Passing these

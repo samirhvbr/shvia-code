@@ -355,7 +355,7 @@ fn entrada_revisor(plano: &Plano, root: &Path) -> String {
 }
 
 fn git(root: &Path, cmd: &str, args: &[&str]) -> String {
-    match tools::git_leitura(cmd, args).current_dir(root).output() {
+    match tools::git_leitura(root, cmd, args) {
         Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout).into_owned();
             if s.trim().is_empty() { "(vazio)".into() } else { s }

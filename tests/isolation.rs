@@ -115,7 +115,8 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
         fs::write(base.join(segredo), "SEGREDO").unwrap();
     }
     fs::write(base.join("config/shvia-code/config.toml"), "# SEGREDO\nsandbox_read = [\"~/biblioteca\"]\nsandbox_write = [\"~/liberada\"]\n").unwrap();
-    fs::write(base.join(".gitconfig"), "[url \"https://x:SEGREDO@exemplo.invalid/\"]\n\tinsteadOf = https://exemplo.invalid/\n").unwrap();
+    // The name is in Latin-1, as many are.
+    fs::write(base.join(".gitconfig"), b"[user]\n\tname = Jos\xe9\n[url \"https://x:SEGREDO@exemplo.invalid/\"]\n\tinsteadOf = https://exemplo.invalid/\n").unwrap();
     fs::write(base.join("biblioteca/a.txt"), "comum").unwrap();
     fs::write(base.join("bin/ferramenta"), "#!/bin/sh\n").unwrap();
     fs::set_permissions(base.join("bin/ferramenta"), fs::Permissions::from_mode(0o755)).unwrap();

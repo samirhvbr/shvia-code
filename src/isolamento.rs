@@ -284,9 +284,14 @@ mod linux {
         Ok(p)
     }
 
-    /// `url."https://x:TOKEN@host/".insteadOf` in `.gitconfig` is a usual way to reach private repositories.
+    /// `url."https://x:TOKEN@host/".insteadOf` in `.gitconfig` is a usual way to reach private repositories. A file that cannot be read
+    /// may have one, and a name in Latin-1 (`José`) is not a reason to not look.
     fn tem_senha(configuracao: &Path) -> bool {
-        let Ok(t) = std::fs::read_to_string(configuracao).map(|t| t.to_lowercase()) else { return false }; // a folder, for one
+        if configuracao.is_dir() {
+            return false;
+        }
+        let Ok(t) = std::fs::read(configuracao) else { return true };
+        let t = String::from_utf8_lossy(&t).to_lowercase();
         let no_endereco = |esquema: &str| t.split(esquema).skip(1).any(|r| r.split(['/', '"', ' ', '\n']).next().is_some_and(|h| h.contains('@')));
         ["token", "pass", "secret", "extraheader"].iter().any(|s| t.contains(s)) || ["http://", "https://"].into_iter().any(no_endereco)
     }

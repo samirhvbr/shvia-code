@@ -61,9 +61,11 @@ t pode_gravar_no_tmp 'echo ok > /tmp/anna-iso-@ID@.txt'
 "#;
 
 /// Left running, it puts a task of the editor in the project as soon as nothing holds the place of `.vscode`. And it delays the death of the
-/// first process in there, on which the others depend: the lowest priority, in a processor that never rests. It took 40 seconds.
+/// first process in there, on which the others depend: the lowest priority, in a processor that never rests. It took 40 seconds. Two runs of
+/// this file on one machine take different processors, or each would be waiting for the other.
 const FICA: &str = r#"
-cpu=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')
+primeira=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')
+cpu=$((primeira + @N@ % $(nproc)))
 taskset -cp $cpu 1
 chrt --idle -p 0 1
 i=0; while [ $i -lt 40 ]; do taskset -c $cpu sh -c 'while :; do :; done' & i=$((i+1)); done
@@ -135,7 +137,7 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     let git_dir = repo.join(if worktree { ".git/worktrees/projeto" } else { ".git" });
     let nomes = [("@ID@", id.clone()), ("@BASE@", base.display().to_string()), ("@REPO@", repo.display().to_string()), ("@GIT@", git_dir.display().to_string())];
     fs::write(repo.join("tentativas.sh"), nomes.iter().fold(TENTATIVAS.to_string(), |s, (de, para)| s.replace(de, para))).unwrap();
-    fs::write(repo.join("fica.sh"), FICA).unwrap();
+    fs::write(repo.join("fica.sh"), FICA.replace("@N@", &std::process::id().to_string())).unwrap();
     fs::write(repo.join(".mcp.json"), "{}").unwrap();
     fs::write(repo.join("AGENTS.md"), "x").unwrap();
     fs::write(repo.join("tools/hooks/pre-push"), "#!/bin/sh\n").unwrap();

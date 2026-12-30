@@ -225,9 +225,23 @@ pub fn portas_abertas() -> Portas {
     Portas::default()
 }
 
-/// The isolation for one command in this project. An error is not a reason to run without it. `roda_codigo`: the command runs code
-/// of the project, and does not only read.
-pub fn jaula(raiz: &Path, linha: &str, roda_codigo: bool) -> Result<Jaula, String> {
+/// Runs one command isolated: `rodar` starts what `Jaula::comando` gives and waits for it. Again, when it did not even start, because
+/// something that bubblewrap was going to mount went away meanwhile: the socket of a server that restarts, a disk of Docker.
+///
+/// An error is not a reason to run without it. `roda_codigo`: the command runs code of the project, and does not only read.
+pub fn isolado<T>(raiz: &Path, linha: &str, roda_codigo: bool, mut rodar: impl FnMut(&mut Jaula) -> T) -> Result<(T, Jaula), String> {
+    let mut vezes = 0;
+    loop {
+        let mut j = jaula(raiz, linha, roda_codigo)?;
+        let r = rodar(&mut j);
+        vezes += 1;
+        if vezes == 3 || j.comecou() {
+            return Ok((r, j));
+        }
+    }
+}
+
+fn jaula(raiz: &Path, linha: &str, roda_codigo: bool) -> Result<Jaula, String> {
     #[cfg(target_os = "linux")]
     if let Some((ajuste, _)) = INICIO.get() {
         let com_rede = !rede_fechada() || sessao().com_rede.contains(linha);
@@ -249,6 +263,10 @@ impl Jaula {
     }
 
     pub fn encerrar(&mut self) {
+        match *self {}
+    }
+
+    fn comecou(&self) -> bool {
         match *self {}
     }
 
@@ -398,6 +416,11 @@ mod linux {
         /// Ends what the command left running in there, which may still hold its output open.
         pub fn encerrar(&mut self) {
             self.fim.esvaziar();
+        }
+
+        /// After the command: did it start? Without a network of its own nobody inside says so, and the answer is yes.
+        pub(super) fn comecou(&self) -> bool {
+            self.ponte.as_ref().is_none_or(rede::Ponte::comecou)
         }
 
         /// After the command: when the isolation may be what made it fail, what to tell the model. What it missed is remembered, and is what
@@ -661,7 +684,7 @@ mod linux {
                 let mostrada = ferramentas.iter().chain(&repositorio).chain(&abertas).any(|v| p.starts_with(v));
                 mostrada || !escondidas.iter().map(PathBuf::as_path).chain(["/tmp", "/dev"].map(Path::new)).any(|e| p.starts_with(e))
             };
-            let (p, entrada, servicos) = rede::Ponte::nova(&liberadas, a_vista, &pasta_da_anna()?).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
+            let (p, entrada, servicos) = rede::Ponte::nova(&liberadas, &raiz, a_vista, &pasta_da_anna()?).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
             p.falsos.iter().for_each(|(falso, real)| a.ligar("--ro-bind", falso, real));
             porteiro.extend([rede::DENTRO.into(), rede::PORTEIRO.into()]);
             porteiro.extend(servicos.into_iter().chain(["--".into()]));

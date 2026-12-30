@@ -17,6 +17,8 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 - `/run` is out of sight as a whole, and not only a list of doors in it. A service that listens on a file, there or anywhere else, is opened
   like a port.
 - A command that tried more than five services at once is not asked about: it looks like a sweep, and one yes would open them all.
+- A run that did not start, because a disk or a socket of the machine went away while bubblewrap mounted it, is repeated.
+- The card of `git_commit` shows what git answers, and no longer what a filter of the project prints.
 - Settings: `sandbox_ports`, and `sandbox_network = "open"` for the network of 0.18.0. `anna config` shows what is open. What it does not
   cover is in `docs/ferramentas.md` and ADR-008.
 - For hosts: `preview.sandbox_ports` and `preview.sandbox_network`, next to `preview.outside_sandbox`.

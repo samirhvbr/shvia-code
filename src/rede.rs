@@ -22,17 +22,19 @@ use rustix::net::{
     SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, IoSlice, IoSliceMut, Read, Seek};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{copy_bidirectional, AsyncRead, AsyncWrite};
@@ -223,11 +225,29 @@ fn servicos() -> BTreeSet<Onde> {
     arquivos.chain(enderecos.into_iter().chain(tambem).map(Onde::Tcp)).take(MAXIMO).collect()
 }
 
+/// What comes after the seven columns of a line of `/proc/net/unix`: the name of the socket, as its program gave it. It can have spaces and
+/// any byte, so this is not read as text. `@` is for one that is no file.
+fn nome_do_soquete(linha: &[u8]) -> Option<PathBuf> {
+    let mut resto = linha;
+    for _ in 0..7 {
+        let coluna = resto.trim_ascii_start();
+        resto = &coluna[coluna.iter().position(|b| *b == b' ')?..];
+    }
+    resto.get(1..).filter(|nome| !matches!(nome, [] | [b'@', ..])).map(|nome| OsStr::from_bytes(nome).into())
+}
+
 /// The files that some program of this machine listens on. One that a container opened, or that is new since the command started, is not here.
-fn soquetes_em_arquivo() -> BTreeSet<PathBuf> {
-    let tabela = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
-    // The file is the last column, and the only one with a slash.
-    let arquivos = tabela.lines().filter_map(|l| Path::new(&l[l.find(" /")? + 1..]).canonicalize().ok());
+fn soquetes_em_arquivo(raiz: &Path) -> BTreeSet<PathBuf> {
+    let tabela = std::fs::read("/proc/net/unix").unwrap_or_default();
+    let (mut arquivos, relativos): (Vec<PathBuf>, Vec<PathBuf>) = tabela.split(|b| *b == b'\n').skip(1).filter_map(nome_do_soquete).partition(|n| n.is_absolute());
+    if !relativos.is_empty() {
+        // `./.overmind.sock` starts from the folder that its program was in. Which one is not said, so each folder that a program is in now
+        // is tried, and the project.
+        let programas = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+        let pastas: BTreeSet<PathBuf> = programas.filter_map(|p| std::fs::read_link(p.path().join("cwd")).ok()).chain([raiz.into()]).collect();
+        arquivos.extend(pastas.iter().flat_map(|p| relativos.iter().map(|r| p.join(r))));
+    }
+    let arquivos = arquivos.into_iter().filter_map(|p| p.canonicalize().ok());
     arquivos.filter(|p| p.metadata().is_ok_and(|m| m.file_type().is_socket())).collect()
 }
 
@@ -289,6 +309,7 @@ pub fn porteiro() {
 
 #[derive(Default)]
 struct Visto {
+    comecou: AtomicBool,
     tentadas: Mutex<BTreeSet<String>>,
     contadores: Mutex<Vec<File>>,
 }
@@ -297,6 +318,8 @@ struct Visto {
 pub struct Ponte {
     servindo: Option<tokio::runtime::Runtime>,
     visto: Arc<Visto>,
+    /// Nothing comes through it. It closes when the doorkeeper has nothing else to send.
+    ouvindo: Receiver<()>,
     /// In the place of the closed services that listen on a file: (`anna`'s, the real one).
     pub falsos: Vec<(PathBuf, PathBuf)>,
 }
@@ -304,7 +327,7 @@ pub struct Ponte {
 impl Ponte {
     /// The bridge, what goes inside as standard input, and what the doorkeeper gets as arguments. `a_vista`: does this file stay in sight
     /// in there? `pasta` is of this user alone.
-    pub fn nova(abertas: &Portas, a_vista: impl Fn(&Path) -> bool, pasta: &Path) -> io::Result<(Self, OwnedFd, Vec<OsString>)> {
+    pub fn nova(abertas: &Portas, raiz: &Path, a_vista: impl Fn(&Path) -> bool, pasta: &Path) -> io::Result<(Self, OwnedFd, Vec<OsString>)> {
         let (fora, dentro) = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)?;
         let onde: Vec<Onde> = servicos().into_iter().collect();
         let args = onde.iter().map(|o| o.to_string().into()).collect();
@@ -316,13 +339,16 @@ impl Ponte {
         let servindo = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().thread_name("anna-ponte").build()?;
         let tarefas = servindo.handle().clone();
         // From here on an error drops it the way it can be dropped (`Drop`).
-        let mut ponte = Self { servindo: Some(servindo), visto: Arc::default(), falsos: Vec::new() };
-        for real in soquetes_em_arquivo().into_iter().filter(|p| a_vista(p) && !aberta(&Onde::Arquivo(p.clone()))) {
+        let (ate_o_fim, ouvindo) = channel();
+        let mut ponte = Self { servindo: Some(servindo), visto: Arc::default(), ouvindo, falsos: Vec::new() };
+        for real in soquetes_em_arquivo(raiz).into_iter().filter(|p| a_vista(p) && !aberta(&Onde::Arquivo(p.clone()))) {
             ponte.cobrir(&tarefas, real, pasta)?;
         }
         let ver = ponte.visto.clone();
         tarefas.spawn_blocking(move || {
+            let _ate_o_fim: Sender<()> = ate_o_fim;
             while let Some((i, arquivo)) = receber(&fora) {
+                ver.comecou.store(true, Ordering::Relaxed);
                 match lista.get(i).cloned() {
                     Some((onde, aberta)) => {
                         if let Ok(ouvinte) = onde.ouvinte(arquivo) {
@@ -352,6 +378,12 @@ impl Ponte {
         Ok(())
     }
 
+    /// After bubblewrap ended: did the first program inside run? If not, neither did the command.
+    pub fn comecou(&self) -> bool {
+        let _ = self.ouvindo.recv_timeout(Duration::from_secs(5));
+        self.visto.comecou.load(Ordering::Relaxed)
+    }
+
     /// What the command tried and was closed: services of this machine, and whether it tried to leave it.
     pub fn tentou(&self) -> (BTreeSet<String>, bool) {
         let tentadas = self.visto.tentadas.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -366,7 +398,13 @@ impl Ponte {
 
 impl Drop for Ponte {
     fn drop(&mut self) {
-        self.falsos.iter().for_each(|(falso, _)| std::fs::remove_file(falso).unwrap_or(()));
+        for (falso, real) in &self.falsos {
+            let _ = std::fs::remove_file(falso);
+            // bubblewrap makes the place of a mount when it is missing. There was a socket here a moment ago, and its program would not start again.
+            if real.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0 && m.mode() & 0o7777 == 0o444) {
+                let _ = std::fs::remove_file(real);
+            }
+        }
         // Dropping it waits, which is not allowed inside another one.
         if let Some(r) = self.servindo.take() {
             r.shutdown_background();

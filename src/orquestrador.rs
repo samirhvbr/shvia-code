@@ -410,9 +410,8 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
             if !isolamento::isola(cmd) {
                 break rodar(sh(&automatic), root);
             }
-            let (resultado, falta) = match isolamento::jaula(root, cmd, true) {
-                Ok(mut j) => {
-                    let r = rodar(j.comando(&automatic), root);
+            let (resultado, falta) = match isolamento::isolado(root, cmd, true, |j| rodar(j.comando(&automatic), root)) {
+                Ok((r, j)) => {
                     let dica = r.as_ref().and_then(|(passou, s)| j.terminou(cmd, *passou, s));
                     (r, dica.and_then(|_| isolamento::falta(cmd)))
                 }

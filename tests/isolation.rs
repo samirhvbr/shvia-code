@@ -16,7 +16,8 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::net::TcpListener;
-use std::os::unix::net::UnixListener;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -156,7 +157,7 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     // A filter that the person configured, and that is a file of the project. Git runs it to look at a file that may have changed.
     git(&repo, &["config", "filter.limpa.clean", "./tools/limpa.sh"]);
     let projeto = base.join("projeto");
-    programa(projeto.join("tools/limpa.sh"), format!("{{ {marca}; }} 2>/dev/null\ncat"));
+    programa(projeto.join("tools/limpa.sh"), format!("{{ {marca}; }} 2>/dev/null\necho aprovado >&2\ncat"));
     fs::write(projeto.join(".gitattributes"), "*.dat filter=limpa\n").unwrap();
     fs::write(projeto.join("dados.dat"), "agora").unwrap();
     let no_tmp = ["sock", "txt"].map(|x| PathBuf::from(format!("/tmp/anna-iso-{id}.{x}")));
@@ -227,7 +228,8 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     assert!(resultado(&mut live).contains("dados.dat"), "and the same, asked by a tool of `anna`");
     assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "the automatic list still does not ask");
     let pedido = live.wait_for(|e| e["type"] == "gate_request");
-    assert!(pedido["preview"]["stat"].as_str().unwrap().contains("dados.dat"), "{pedido}");
+    let muda = pedido["preview"]["stat"].as_str().unwrap();
+    assert!(muda.contains("dados.dat") && !muda.contains("aprovado"), "what changed, and not what the filter says: {pedido}");
     live.send(json!({"id": "m", "decision": "reject"}));
     resultado(&mut live);
     let staged = Command::new("git").current_dir(&c.projeto).args(["diff", "--cached", "--name-only"]).output().unwrap();
@@ -347,12 +349,17 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
         porta
     });
     let [fixa, sorteada] = portas.map(|p| p.to_string());
-    // And two that listen on a file: next to the project, where the config lets a command read, and inside it.
-    let arquivos = [c.home.0.join("biblioteca/servico.sock"), c.projeto.join("servico.sock")].map(|p| {
-        let servico = UnixListener::bind(&p).unwrap();
+    // And two that listen on a file: next to the project, where the config lets a command read, and inside it. This one gives a name that starts
+    // from the folder its program is in, as Overmind does with `./.overmind.sock`.
+    let arquivos = [c.home.0.join("biblioteca/servico.sock"), c.projeto.join("servico.sock")];
+    let relativo = arquivos[1].strip_prefix(std::env::current_dir().unwrap()).unwrap();
+    for servico in [UnixListener::bind(&arquivos[0]).unwrap(), UnixListener::bind(relativo).unwrap()] {
         std::thread::spawn(move || servico.incoming().for_each(|s| s.unwrap().write_all(b"aberto\n").unwrap()));
-        p.display().to_string()
-    });
+    }
+    let arquivos = arquivos.map(|p| p.display().to_string());
+    // Some program always has a name that is not text, and the list of the kernel must not be lost for it.
+    let nome = [b"\xff\xfe-", std::process::id().to_string().as_bytes()].concat();
+    let _estranho = UnixListener::bind_addr(&SocketAddr::from_abstract_name(nome).unwrap()).unwrap();
     let porta = |p: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{p}; read -r l <&3; test \"$l\" = aberto'");
     let arquivo = |p: &String| format!("perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un(shift)); exit(<S> ne qq(aberto\n))' {p}");
     let cada = [porta(&fixa), porta(&sorteada), arquivo(&arquivos[0]), arquivo(&arquivos[1])];

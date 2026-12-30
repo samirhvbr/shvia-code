@@ -563,11 +563,11 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     if !isola || abrir == Some(Abrir::Tudo) {
         return executar_bash(root, linha, timeout_bash(), None);
     }
-    let mut jaula = match isolamento::jaula(root, command, roda_codigo_do_projeto(command)) {
-        Ok(j) => j,
+    let rodar = |j: &mut Jaula| executar_bash(root, linha, timeout_bash(), Some(j));
+    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command), rodar) {
+        Ok(r) => r,
         Err(motivo) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou; com outside_sandbox=true, a pessoa decide."),
     };
-    let saida = executar_bash(root, linha, timeout_bash(), Some(&mut jaula));
     match jaula.terminou(command, saida.ends_with("[exit 0]"), &saida) {
         Some(dica) => format!("{saida}\n{dica}"),
         None => saida,
@@ -1546,8 +1546,7 @@ pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Res
     if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
         // The words are all from this file: none of them needs quotes.
         let linha = format!("git {}", palavras.join(" "));
-        let mut jaula = isolamento::jaula(root, &linha, true).map_err(std::io::Error::other)?;
-        return jaula.comando(&linha).current_dir(root).output();
+        return isolamento::isolado(root, &linha, true, |j| j.comando(&linha).current_dir(root).output()).map_err(std::io::Error::other)?.0;
     }
     subprocess::command("git").args(palavras).current_dir(root).output()
 }
@@ -1591,11 +1590,13 @@ fn git_commit(root: &Path, message: &str, add_all: bool, id: &str, fe: &mut dyn 
         return "ERRO: mensagem de commit vazia.".into();
     }
     // `git add` waits for the yes: before 0.18.0 a refused commit left everything staged, and the filters of the project had already run.
-    let muda = if add_all { run_git(root, &["status", "--short"]) } else { run_git(root, &["diff", "--staged", "--stat"]) };
-    if muda.starts_with("ERRO") {
-        return muda;
-    }
-    if muda == "(sem saída)" {
+    let muda = match if add_all { git_leitura(root, "status", &["--short"]) } else { git_leitura(root, "diff", &["--staged", "--stat"]) } {
+        // Not the error output: a filter of the project writes there, and this goes on the card.
+        Ok(o) if o.status.success() => cap(String::from_utf8_lossy(&o.stdout).trim(), MAX_OUTPUT),
+        Ok(o) => return format!("ERRO: {}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => return format!("ERRO: git falhou ({e}). Está num repositório git?"),
+    };
+    if muda.is_empty() {
         return if add_all { "ERRO: nada mudou, não há o que commitar." } else { "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes)." }.into();
     }
     let preview = Preview::Commit { stat: muda.as_str(), message };

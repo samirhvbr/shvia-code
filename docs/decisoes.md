@@ -331,6 +331,6 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 - **Where it comes from:** closing the network and joining it to the outside through sockets follows
   [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (Apache-2.0), which keeps relays inside (`socat`) and a proxy
   that asks for each site. Here the listening sockets go out, so nothing stays inside and there is nothing else to install.
-- **Consequences:** about 13 ms more for each command that runs code, and 70 µs more for each question to a database (measured, 108 to
+- **Consequences:** about 25 ms more for each command that runs code (158 to 184, on a busy machine), and 70 µs more for each question to a database (measured, 108 to
   178). A build that downloads by itself fails: the command that only downloads (`cargo fetch`, `npm install`) asks, and what comes after
   stays isolated. A list of sites that are always allowed is not here; it needs a proxy, and no project asked for it yet.

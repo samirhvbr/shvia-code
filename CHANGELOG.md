@@ -22,7 +22,7 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 - Settings: `sandbox_ports`, and `sandbox_network = "open"` for the network of 0.18.0. `anna config` shows what is open. What it does not
   cover is in `docs/ferramentas.md` and ADR-008.
 - For hosts: `preview.sandbox_ports` and `preview.sandbox_network`, next to `preview.outside_sandbox`.
-- Costs about 13 ms more for each command that runs code.
+- Costs about 25 ms more for each command that runs code.
 
 ## 0.18.0 - Commands that run with no card run isolated from the person's files (Linux)
 

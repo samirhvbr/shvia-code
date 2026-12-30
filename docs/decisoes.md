@@ -303,16 +303,22 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   leave it. So the card names the port and who listens there; the reason, on the same card, is written by the model.
 - **Decision 4 — the model asks for one thing, and the person is asked for the least that fits.** `outside_sandbox: true` only counts
   after the command failed in there. The question is then about what that run tried: the ports; or the network, for that line, with the
-  files still isolated; or, when it tried neither, to run outside, as in ADR-007.
+  files still isolated; or, when it tried neither, to run outside, as in ADR-007. More than five services at once is not a question: a
+  hostile test knocked on 60, the card listed them in one sentence, and one yes opened them all for the project (found in review). The
+  person writes the one that the project uses in `sandbox_ports`.
 - **Decision 5 — `/run` is out of sight as a whole.** ADR-007 covered a list of doors in it. With the network closed, whatever listens
   there is a way out too, the name resolver for one, so what is written is the list of what stays (Decision 2 of ADR-007).
+- **Decision 6 — a service that listens on a file is closed wherever the file is.** No network of its own stops it: whoever sees the file
+  reaches the service. Databases of some systems listen in `/var/lib`, and a project can have one inside it (found in review). `anna` reads
+  in `/proc/net/unix` who listens on a file that stays in sight, puts a socket of its own over each, and the person opens it like a port.
 - **Not covered, and known:**
   - An open port is open for everything that runs with no card in that project.
   - Ports below 1024, such as a local web server on 80. Nobody can listen there from inside, so `anna` does not see them being tried: the
     connection is refused, and the way is to run outside.
   - Sockets of virtual machines (vsock), which no network of its own covers: in a virtual machine, WSL 2 included, a program may
     talk to the machine that runs it. sandbox-runtime refuses them with a seccomp filter.
-  - A program of the person that listens on a file outside of `/run`, `/tmp` and the home folder, or inside the project.
+  - A service that listens on a file and is not in the list of this machine's network when the command starts: one that a container opened in a
+    folder it shares, or one that started later.
   - What is left in the project, and leaves later in a command that the person approved, or in a server of theirs that reloads when a
     file changes.
   - macOS and Windows.

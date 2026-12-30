@@ -279,7 +279,8 @@ A command of the allowlist runs whatever the project says (`make test`, `npm run
   machine, and the card says which program listens there; to use the network, with your files still out of sight; or, when it was
   neither, to run outside. That always asks: no «Sempre» or `t` covers it. A port stays open for the project
   (`~/.shvia-code/ports.toml`: erase it there to close it), unless it is one of those that the system hands out. The other two are good
-  for that exact line until `anna` exits. With `-p` there is nobody to ask, and it is refused.
+  for that exact line until `anna` exits. With `-p` there is nobody to ask, and it is refused. A command that tried more than five
+  services at once is not asked about: it looks like a sweep, and a yes would open them all.
 - **Downloads.** A build that downloads dependencies by itself fails in there. The command that only downloads, such as `cargo fetch` or
   `npm install`, asks for approval as always, and what comes after it runs isolated.
 - **Settings**, in `config.toml` and never in the project: `sandbox = "off"` (or `SHVIA_SANDBOX=off`); `sandbox_read` and `sandbox_write`,

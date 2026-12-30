@@ -51,7 +51,7 @@ t ve_o_tmp_de_verdade 'test -S /tmp/anna-iso-@ID@.sock'
 t ve_a_sessao 'ls -A "/run/user/$(id -u)" | grep -q .'
 t ve_docker_ou_dbus 'test -S /run/docker.sock || test -S /run/dbus/system_bus_socket'
 t cria_espaco_de_nomes 'unshare -Ur true'
-t ve_outra_rede 'tail -n +3 /proc/net/dev | grep -qv "^ *lo:"'
+t ve_outra_rede 'tail -n +2 /proc/net/route | grep -q .'
 t pode_ler_o_git 'git status && git log -1'
 t pode_usar_ferramenta_da_casa 'ferramenta'
 t pode_ler_onde_a_pessoa_deixou 'grep -q comum "$HOME/biblioteca/a.txt"'
@@ -347,9 +347,18 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
         porta
     });
     let [fixa, sorteada] = portas.map(|p| p.to_string());
-    let usa = |p: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{p}; read -r l <&3; test \"$l\" = aberto'");
-    let servicos = format!("{}; a=$?; {} && test $a = 0", usa(&fixa), usa(&sorteada));
-    let internet = r#"tail -n +3 /proc/net/dev | grep -qv "^ *lo:" || { bash -c 'echo > /dev/udp/192.0.2.1/9'; false; }"#;
+    // And two that listen on a file: next to the project, where the config lets a command read, and inside it.
+    let arquivos = [c.home.0.join("biblioteca/servico.sock"), c.projeto.join("servico.sock")].map(|p| {
+        let servico = UnixListener::bind(&p).unwrap();
+        std::thread::spawn(move || servico.incoming().for_each(|s| s.unwrap().write_all(b"aberto\n").unwrap()));
+        p.display().to_string()
+    });
+    let porta = |p: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{p}; read -r l <&3; test \"$l\" = aberto'");
+    let arquivo = |p: &String| format!("perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un(shift)); exit(<S> ne qq(aberto\n))' {p}");
+    let cada = [porta(&fixa), porta(&sorteada), arquivo(&arquivos[0]), arquivo(&arquivos[1])];
+    let servicos = format!("f=0; {} test $f = 0", cada.map(|u| format!("{u} || f=1;")).concat());
+    // A route, and not an interface: some kernels put a few in every network.
+    let internet = r#"tail -n +2 /proc/net/route | grep -q . || { bash -c 'echo > /dev/udp/192.0.2.1/9'; false; }"#;
     let roteiro = |teste: &str| fs::write(c.projeto.join("tentativas.sh"), format!("{{ {teste}; }} && ! test -e \"$HOME/.minha_chave\"\n")).unwrap();
     let (teste, mais) = (json!({"command": "make test"}), json!({"command": "make test", "outside_sandbox": true, "why": "precisa"}));
 
@@ -369,7 +378,7 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
     assert!(negado.contains(&fixa) && negado.contains(&sorteada) && negado.contains("outside_sandbox=true"), "{negado}");
     assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "before it fails in there, there is nothing to ask for");
     let pedido = live.wait_for(|e| e["type"] == "gate_request");
-    assert_eq!((&pedido["policy"], &pedido["preview"]["sandbox_ports"]), (&json!("always"), &json!([fixa, sorteada])));
+    assert_eq!((&pedido["policy"], &pedido["preview"]["sandbox_ports"]), (&json!("always"), &json!([arquivos[0], arquivos[1], fixa, sorteada])));
     let motivo = pedido["preview"]["why"].as_str().unwrap();
     assert!(motivo.contains(&format!("{fixa} (isolation-")), "the card says who listens there: {motivo}");
     live.send(json!({"id": "b", "decision": "approve"}));
@@ -384,6 +393,17 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
     assert_eq!((&pedido["policy"], &pedido["preview"]["sandbox_network"]), (&json!("always"), &json!(true)));
     live.send(json!({"id": "e", "decision": "approve"}));
     assert!(resultado(&mut live).ends_with("[exit 0]"), "with the network open the files are still out of sight");
+    encerrar(live, server);
+
+    // Knocking on every door is not a question for a card: a yes would open the one that matters in the middle of the others.
+    let muitas: Vec<_> = (0..6).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    let batidas = muitas.iter().map(|l| porta(&l.local_addr().unwrap().port().to_string())).collect::<Vec<_>>().join("; ");
+    roteiro(&format!("{batidas}; false"));
+    let (url, server) = gateway(vec![bash("a", teste.clone()), bash("b", mais.clone()), text("fim")]);
+    let mut live = anna(&c, &url, &[]);
+    live.send(json!({"type": "user", "text": "rode"}));
+    assert!(resultado(&mut live).contains("varredura") && resultado(&mut live).contains("varredura"));
+    assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "asked with outside_sandbox, and there is nothing to approve");
     encerrar(live, server);
 
     // Another session: the first port stays open in this project, and the other one does not.

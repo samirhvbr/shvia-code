@@ -1544,9 +1544,10 @@ fn preparar_segmento_auto(seg: &str) -> String {
 pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
     let palavras = [GIT_LEITURA, &[cmd], opcoes_git_leitura(cmd), args].concat();
     if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
-        let mut jaula = isolamento::jaula(root, true).map_err(std::io::Error::other)?;
         // The words are all from this file: none of them needs quotes.
-        return jaula.comando(&format!("git {}", palavras.join(" "))).current_dir(root).output();
+        let linha = format!("git {}", palavras.join(" "));
+        let mut jaula = isolamento::jaula(root, &linha, true).map_err(std::io::Error::other)?;
+        return jaula.comando(&linha).current_dir(root).output();
     }
     subprocess::command("git").args(palavras).current_dir(root).output()
 }

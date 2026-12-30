@@ -318,6 +318,9 @@ mod linux {
     /// Folders that run code later. While a command that could make them runs, an empty one holds the place of each that is missing.
     const PASTAS_QUE_RODAM_DEPOIS: &[&str] = &[".git", ".vscode", ".idea", ".claude", ".cursor", ".codex", ".gemini"];
 
+    /// Services of this machine that one command may ask the person for at once. A project uses a database, a cache, a mail server.
+    const MUITAS: usize = 5;
+
     /// `--disable-userns` came in bubblewrap 0.8. Without it a program can make a namespace of its own and undo mounts there.
     static SEM_USERNS_NOVO: AtomicBool = AtomicBool::new(true);
 
@@ -403,6 +406,15 @@ mod linux {
                 return None;
             }
             let (portas, saiu) = self.ponte.as_ref().map(rede::Ponte::tentou).unwrap_or_default();
+            if portas.len() > MUITAS {
+                // A yes would open all of them, and the one that matters would be in the middle of the list.
+                sessao().falhou.remove(linha);
+                return Some(format!(
+                    "[isolado] Este comando tentou usar {} serviços desta máquina, o que parece uma varredura, e nenhum se abre por um cartão. Se o \
+                     projeto usa mesmo algum, diga à pessoa qual: ela o escreve em sandbox_ports, no config.toml.",
+                    portas.len()
+                ));
+            }
             let mut tentou = String::new();
             if !portas.is_empty() {
                 tentou += &format!(" Ele tentou usar {}, e isso fica fora do alcance.", lista_de_portas(&portas));
@@ -466,14 +478,18 @@ mod linux {
         }
     }
 
+    fn pasta_da_anna() -> Result<PathBuf, String> {
+        let base = std::env::temp_dir().join(format!("anna-{}", uid()));
+        pasta_privada(&base)?;
+        Ok(base)
+    }
+
     /// The `/tmp` of a repository, kept between commands and shared by its worktrees: a suite that caches there took 7 times longer
     /// with an empty one, and the time limit can stop it before the cache is ready.
     fn tmp_de(repositorio: &Path) -> Result<PathBuf, String> {
         let mut h = DefaultHasher::new();
         repositorio.hash(&mut h);
-        let base = std::env::temp_dir().join(format!("anna-{}", uid()));
-        pasta_privada(&base)?;
-        let p = base.join(format!("{:016x}", h.finish()));
+        let p = pasta_da_anna()?.join(format!("{:016x}", h.finish()));
         pasta_privada(&p)?;
         Ok(p)
     }
@@ -638,8 +654,13 @@ mod linux {
         if !com_rede && uso != Uso::Leitura {
             let anna = rede::programa().ok_or("não achei o programa da própria anna")?;
             a.ligar("--ro-bind", &anna, Path::new(rede::DENTRO));
-            let abertas = abertas_em(ajuste, repositorio.as_ref().unwrap_or(&raiz));
-            let (p, entrada, servicos) = rede::Ponte::nova(&abertas).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
+            let liberadas = abertas_em(ajuste, repositorio.as_ref().unwrap_or(&raiz));
+            let a_vista = |p: &Path| {
+                let mostrada = ferramentas.iter().chain(&repositorio).chain(&abertas).any(|v| p.starts_with(v));
+                mostrada || !escondidas.iter().map(PathBuf::as_path).chain(["/tmp", "/dev"].map(Path::new)).any(|e| p.starts_with(e))
+            };
+            let (p, entrada, servicos) = rede::Ponte::nova(&liberadas, a_vista, &pasta_da_anna()?).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
+            p.falsos.iter().for_each(|(falso, real)| a.ligar("--ro-bind", falso, real));
             porteiro.extend([rede::DENTRO.into(), rede::PORTEIRO.into()]);
             porteiro.extend(servicos.into_iter().chain(["--".into()]));
             (ponte, canal) = (Some(p), Some(entrada));

@@ -9,6 +9,10 @@
 //! is answered from outside, which joins the two ends if the person opened that service, and otherwise hangs up and remembers that it
 //! was tried. Nothing of `anna` stays inside for the command to talk to.
 //!
+//! **A service that listens on a file** is reached from any network, by whoever sees the file. The databases of `/run`, which is out of sight,
+//! come in like the ports. Over any other file that stays in sight (`/var/lib/mysql/mysql.sock`, one inside the project) goes one of
+//! `anna`'s, which hangs up and remembers, until the person opens it.
+//!
 //! **How it is known that the command wanted out.** The kernel counts, for each network, what it could not send for lack of a route.
 //! The doorkeeper hands those counters over too, and they are read after the command ends.
 
@@ -23,11 +27,12 @@ use std::fs::File;
 use std::io::{self, IoSlice, IoSliceMut, Read, Seek};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{copy_bidirectional, AsyncRead, AsyncWrite};
@@ -36,7 +41,7 @@ use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 /// First argument of an `anna` that is the doorkeeper of an isolated command. Internal: it is not in `--help`.
 pub const PORTEIRO: &str = "__porteiro";
 
-/// Where databases listen on a file. Nothing else of `/run` is a service that a test uses.
+/// Where databases listen on a file, in `/run`. Nothing else of it is a service that a test uses.
 const SOQUETES: &[&str] = &["/run/mysqld", "/run/postgresql", "/run/redis", "/run/memcached", "/run/mongodb"];
 
 /// Inside, only root listens below this. A local web server on port 80 stays closed, and is not in what was tried.
@@ -218,6 +223,14 @@ fn servicos() -> BTreeSet<Onde> {
     arquivos.chain(enderecos.into_iter().chain(tambem).map(Onde::Tcp)).take(MAXIMO).collect()
 }
 
+/// The files that some program of this machine listens on. One that a container opened, or that is new since the command started, is not here.
+fn soquetes_em_arquivo() -> BTreeSet<PathBuf> {
+    let tabela = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
+    // The file is the last column, and the only one with a slash.
+    let arquivos = tabela.lines().filter_map(|l| Path::new(&l[l.find(" /")? + 1..]).canonicalize().ok());
+    arquivos.filter(|p| p.metadata().is_ok_and(|m| m.file_type().is_socket())).collect()
+}
+
 /// `qual` and the open file that goes with it, to the other side.
 fn mandar(canal: BorrowedFd, qual: u16, arquivo: Option<BorrowedFd>) -> io::Result<()> {
     let mut espaco = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
@@ -284,11 +297,14 @@ struct Visto {
 pub struct Ponte {
     servindo: Option<tokio::runtime::Runtime>,
     visto: Arc<Visto>,
+    /// In the place of the closed services that listen on a file: (`anna`'s, the real one).
+    pub falsos: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Ponte {
-    /// The bridge, what goes inside as standard input, and what the doorkeeper gets as arguments.
-    pub fn nova(abertas: &Portas) -> io::Result<(Self, OwnedFd, Vec<OsString>)> {
+    /// The bridge, what goes inside as standard input, and what the doorkeeper gets as arguments. `a_vista`: does this file stay in sight
+    /// in there? `pasta` is of this user alone.
+    pub fn nova(abertas: &Portas, a_vista: impl Fn(&Path) -> bool, pasta: &Path) -> io::Result<(Self, OwnedFd, Vec<OsString>)> {
         let (fora, dentro) = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)?;
         let onde: Vec<Onde> = servicos().into_iter().collect();
         let args = onde.iter().map(|o| o.to_string().into()).collect();
@@ -298,9 +314,14 @@ impl Ponte {
         };
         let lista: Vec<(Onde, bool)> = onde.into_iter().map(|o| (o.clone(), aberta(&o))).collect();
         let servindo = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().thread_name("anna-ponte").build()?;
-        let visto = Arc::new(Visto::default());
-        let ver = visto.clone();
-        servindo.spawn_blocking(move || {
+        let tarefas = servindo.handle().clone();
+        // From here on an error drops it the way it can be dropped (`Drop`).
+        let mut ponte = Self { servindo: Some(servindo), visto: Arc::default(), falsos: Vec::new() };
+        for real in soquetes_em_arquivo().into_iter().filter(|p| a_vista(p) && !aberta(&Onde::Arquivo(p.clone()))) {
+            ponte.cobrir(&tarefas, real, pasta)?;
+        }
+        let ver = ponte.visto.clone();
+        tarefas.spawn_blocking(move || {
             while let Some((i, arquivo)) = receber(&fora) {
                 match lista.get(i).cloned() {
                     Some((onde, aberta)) => {
@@ -312,7 +333,23 @@ impl Ponte {
                 }
             }
         });
-        Ok((Self { servindo: Some(servindo), visto }, dentro, args))
+        Ok((ponte, dentro, args))
+    }
+
+    /// A socket of `anna` for the place of this one.
+    fn cobrir(&mut self, tarefas: &tokio::runtime::Handle, real: PathBuf, pasta: &Path) -> io::Result<()> {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let nome = format!("{}-{}.sock", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+        let falso = pasta.join(&nome);
+        let _ = std::fs::remove_file(&falso); // of an `anna` that had this number before, and was killed
+        // The address of a socket fits 108 bytes, and a `TMPDIR` can be longer than that.
+        let aqui = File::open(pasta)?;
+        let ouvinte = std::os::unix::net::UnixListener::bind(format!("/proc/self/fd/{}/{nome}", aqui.as_raw_fd()))?;
+        self.falsos.push((falso, real.clone()));
+        let onde = Onde::Arquivo(real);
+        let _dentro = tarefas.enter();
+        tarefas.spawn(atender(onde.ouvinte(ouvinte.into())?, onde, false, self.visto.clone()));
+        Ok(())
     }
 
     /// What the command tried and was closed: services of this machine, and whether it tried to leave it.
@@ -329,6 +366,7 @@ impl Ponte {
 
 impl Drop for Ponte {
     fn drop(&mut self) {
+        self.falsos.iter().for_each(|(falso, _)| std::fs::remove_file(falso).unwrap_or(()));
         // Dropping it waits, which is not allowed inside another one.
         if let Some(r) = self.servindo.take() {
             r.shutdown_background();

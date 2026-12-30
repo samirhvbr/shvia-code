@@ -14,7 +14,9 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 - A command that needs the internet asks to use the network, with your files still out of sight. Only when it tried neither does it ask
   to run outside. The model can ask only after the command failed in there: `outside_sandbox` on the first try is ignored.
 - A build that downloads dependencies by itself now fails. `cargo fetch` or `npm install` before it asks as always.
-- `/run` is out of sight as a whole, and not only a list of doors in it. A database that listens on a file there is opened like a port.
+- `/run` is out of sight as a whole, and not only a list of doors in it. A service that listens on a file, there or anywhere else, is opened
+  like a port.
+- A command that tried more than five services at once is not asked about: it looks like a sweep, and one yes would open them all.
 - Settings: `sandbox_ports`, and `sandbox_network = "open"` for the network of 0.18.0. `anna config` shows what is open. What it does not
   cover is in `docs/ferramentas.md` and ADR-008.
 - For hosts: `preview.sandbox_ports` and `preview.sandbox_network`, next to `preview.outside_sandbox`.

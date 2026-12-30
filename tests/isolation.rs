@@ -207,6 +207,7 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     let (url, server) = gateway(vec![
         bash("a", teste.clone()),
         bash("l", json!({"command": "ls"})),
+        bash("s", json!({"command": "git status --short"})),
         tools(vec![tool_call("g", "git_status", json!({}))]),
         tools(vec![tool_call("m", "git_commit", json!({"message": "x", "add_all": true}))]),
         bash("b", json!({"command": "make test", "outside_sandbox": true, "why": "precisa"})),
@@ -219,7 +220,8 @@ fn a_command_nobody_approved_only_reaches_the_project() {
 
     so_o_projeto(&c, &resultado(&mut live), false);
     assert!(resultado(&mut live).contains("Makefile"), "a command that only reads");
-    assert!(resultado(&mut live).contains("dados.dat"), "git, asked by a tool of `anna`");
+    assert!(resultado(&mut live).contains("dados.dat"), "git, which also runs filters of the project");
+    assert!(resultado(&mut live).contains("dados.dat"), "and the same, asked by a tool of `anna`");
     assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "the automatic list still does not ask");
     let pedido = live.wait_for(|e| e["type"] == "gate_request");
     assert!(pedido["preview"]["stat"].as_str().unwrap().contains("dados.dat"), "{pedido}");

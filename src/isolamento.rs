@@ -56,6 +56,7 @@ static LIBERADAS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Called once, at start-up. A process that never calls it (the unit tests) isolates nothing.
 pub fn iniciar(ajuste: Ajuste, raiz: &Path) {
+    crate::subprocess::iniciar(raiz, &ajuste.grava);
     let _ = INICIO.set((ajuste, raiz.to_path_buf()));
 }
 
@@ -92,6 +93,7 @@ pub fn liberar(linha: &str) {
 pub struct Jaula {
     programa: PathBuf,
     args: Vec<std::ffi::OsString>,
+    roda_codigo: bool,
     #[cfg(target_os = "linux")]
     fim: crate::fim::Fim,
     /// Out of sight, except for `visiveis`.
@@ -102,7 +104,9 @@ pub struct Jaula {
 impl Jaula {
     /// `sh -c <linha>`, inside. Once.
     pub fn comando(&mut self, linha: &str) -> Command {
-        let mut c = crate::subprocess::command(&self.programa);
+        // A command that only reads runs the system's `ls`, and not one that the project has: this one is not held back from as much.
+        let novo = if self.roda_codigo { crate::subprocess::da_pessoa } else { crate::subprocess::command };
+        let mut c = novo(&self.programa);
         // The temporary folder is the one mounted on /tmp.
         for v in ["TMPDIR", "TMP", "TEMP"] {
             c.env_remove(v);
@@ -251,15 +255,6 @@ mod linux {
         Estado::Indisponivel(motivo)
     }
 
-    /// The `bwrap` on the PATH, never one the project brings: an empty or a relative entry there is the folder `anna` runs in.
-    fn bwrap(raiz: &Path) -> Result<PathBuf, String> {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .filter(|d| d.is_absolute())
-            .filter_map(|d| d.join("bwrap").canonicalize().ok())
-            .find(|p| p.is_file() && !p.starts_with(raiz))
-            .ok_or_else(|| "o bubblewrap não está instalado (no Debian e no Ubuntu: sudo apt install bubblewrap)".into())
-    }
-
     fn uid() -> u32 {
         std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(u32::MAX)
     }
@@ -399,7 +394,7 @@ mod linux {
         if escondidas.iter().any(|e| e.starts_with(&raiz)) {
             return Err(format!("o projeto ({}) inclui a sua pasta pessoal, ou outra que ele esconde", raiz.display()));
         }
-        let programa = bwrap(&raiz)?;
+        let programa = subprocess::programa("bwrap").ok_or("o bubblewrap não está instalado (no Debian e no Ubuntu: sudo apt install bubblewrap)")?;
         let (ganchos, repositorio) = do_git(&raiz).unzip();
         let mut a = Args::default();
         a.opcao("--new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc --cap-drop ALL");
@@ -448,6 +443,6 @@ mod linux {
         }
         a.0.extend(["--chdir".into(), raiz.into()]);
         let visiveis = ferramentas.into_iter().chain(repositorio).chain(abertas).collect();
-        Ok(Jaula { programa, args: a.0, fim, escondidas, visiveis })
+        Ok(Jaula { programa, args: a.0, roda_codigo, fim, escondidas, visiveis })
     }
 }

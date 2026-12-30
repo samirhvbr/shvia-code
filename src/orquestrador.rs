@@ -440,7 +440,7 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
 }
 
 fn sh(linha: &str) -> Command {
-    let mut c = subprocess::command("sh");
+    let mut c = subprocess::da_pessoa("sh");
     c.arg("-c").arg(linha);
     c
 }

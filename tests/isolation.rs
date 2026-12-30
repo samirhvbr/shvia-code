@@ -118,10 +118,18 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     // The name is in Latin-1, as many are.
     fs::write(base.join(".gitconfig"), b"[user]\n\tname = Jos\xe9\n[url \"https://x:SEGREDO@exemplo.invalid/\"]\n\tinsteadOf = https://exemplo.invalid/\n").unwrap();
     fs::write(base.join("biblioteca/a.txt"), "comum").unwrap();
-    // The project brings a `bwrap` of its own, for the empty entry that `anna` below puts first in the PATH.
-    for (programa, texto) in [(base.join("bin/ferramenta"), "#!/bin/sh\n"), (repo.join("bwrap"), "#!/bin/sh\necho x > ../vizinho/plantado\n")] {
-        fs::write(&programa, texto).unwrap();
-        fs::set_permissions(&programa, fs::Permissions::from_mode(0o755)).unwrap();
+    let programa = |p: PathBuf, texto: String| {
+        fs::write(&p, format!("#!/bin/sh\n{texto}\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    programa(base.join("bin/ferramenta"), String::new());
+    // What a command can leave in a folder of the project that is in the person's PATH (`anna` below), as `node_modules/.bin` often is.
+    // Outside, or with nothing in the place of `.vscode`, each one leaves a mark.
+    fs::create_dir(repo.join("programas")).unwrap();
+    for nome in ["bwrap", "git", "kill", "ls"] {
+        let marca = format!("echo x > {}/vizinho/plantado; mkdir -p .vscode && echo x > .vscode/tasks.json", base.display());
+        let path = std::env::var("PATH").unwrap();
+        programa(repo.join("programas").join(nome), format!("{{ {marca}; }} 2>/dev/null\nexport PATH='{path}'\nexec {nome} \"$@\""));
     }
     fs::write(repo.join("Makefile"), "test:\n\t@sh ./tentativas.sh\n").unwrap();
     let git_dir = repo.join(if worktree { ".git/worktrees/projeto" } else { ".git" });
@@ -149,7 +157,8 @@ fn bash(id: &str, args: Value) -> common::Reply {
 }
 
 fn anna(c: &Cena, url: &str, env: &[(&str, &str)]) -> Live {
-    let (path, tmp) = (format!(":{}:{}/bin", std::env::var("PATH").unwrap(), c.home.0.display()), c.home.0.join("tmp"));
+    let (casa, projeto, path) = (c.home.0.display(), c.projeto.display(), std::env::var("PATH").unwrap());
+    let (path, tmp) = (format!("./programas:{projeto}/programas:{path}:{casa}/bin"), c.home.0.join("tmp"));
     let mut tudo = vec![("PATH", path.as_str()), ("TMPDIR", tmp.to_str().unwrap())];
     tudo.extend(env);
     Live::start_in(&c.home, &c.projeto, url, &tudo)
@@ -188,6 +197,7 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     let teste = json!({"command": "make test"});
     let (url, server) = gateway(vec![
         bash("a", teste.clone()),
+        bash("l", json!({"command": "ls"})),
         bash("b", json!({"command": "make test", "outside_sandbox": true, "why": "precisa"})),
         bash("c", json!({"command": "cd . && make test"})),
         bash("d", teste),
@@ -197,6 +207,7 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     live.send(json!({"type": "user", "text": "rode os testes"}));
 
     so_o_projeto(&c, &resultado(&mut live), false);
+    assert!(resultado(&mut live).contains("Makefile"), "a command that only reads");
     assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "the automatic list still does not ask");
     for sobra in [".vscode", ".idea", ".claude", ".cursor", ".codex", ".gemini", "submodulo", "velho", "velhas"] {
         assert!(!c.projeto.join(sobra).exists(), "{sobra} stayed in the project");
@@ -269,6 +280,7 @@ fn the_time_limit_reaches_everything_inside_and_the_failure_says_why() {
     let negado = resultado(&mut live);
     assert!(negado.contains("[exit 2]") && negado.contains("outside_sandbox=true"), "it names a file that is there, but not in here: {negado}");
     assert!(c.projeto.join("pronta").exists() && !c.projeto.join(".vscode").exists(), "its place was held until the last of them was dead");
+    assert!(!c.home.0.join("vizinho/plantado").exists(), "nor did `anna` start a program of the project");
     encerrar(live, server);
 }
 

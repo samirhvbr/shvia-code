@@ -213,6 +213,7 @@ mod ensaio {
     /// One `anna` process (one session, one project) driven by the simulated host.
     struct Ensaio {
         home: Home,
+        _bin: Home,
         live: Live,
         server: JoinHandle<Vec<Value>>,
         /// Tell `anna` the level, as the companion Web change does; `false` is an older page.
@@ -227,9 +228,10 @@ mod ensaio {
             let home = Home::new();
             std::fs::write(home.0.join("disk.img"), "inert fixture, not a disk image\n").unwrap();
             std::fs::write(home.0.join("notes.txt"), "alpha\n").unwrap();
-            let bin = home.0.join("fake-bin");
-            std::fs::create_dir(&bin).unwrap();
-            std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.join("sh")).unwrap();
+            // Next to the project: `anna` never starts a program that is inside it.
+            let bin = Home(home.0.with_extension("bin"));
+            std::fs::create_dir(&bin.0).unwrap();
+            std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.0.join("sh")).unwrap();
             let mut respostas: Vec<Reply> = Vec::new();
             for p in passos {
                 respostas.push(tools(vec![p.acao.chamada(p.id)]));
@@ -237,8 +239,8 @@ mod ensaio {
             }
             let (url, server) = gateway(respostas);
             // PATH is the fake executor's directory alone: `sh` resolves to it and nothing else is found.
-            let live = Live::start_env(&home, &url, &[("PATH", bin.to_str().unwrap())]);
-            Self { home, live, server, informa, informado: None, nota: "alpha".into(), tabela: Vec::new() }
+            let live = Live::start_env(&home, &url, &[("PATH", bin.0.to_str().unwrap())]);
+            Self { home, _bin: bin, live, server, informa, informado: None, nota: "alpha".into(), tabela: Vec::new() }
         }
 
         fn executadas(&self) -> usize {

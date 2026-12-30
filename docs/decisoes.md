@@ -253,6 +253,12 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 - **Decision 6 — where there is no isolation, commands run as before, and `anna` says so once.** bubblewrap is not a requirement of the
   product, and refusing the automatic list without it would send everything to cards. When the isolation exists and fails for one
   command, that command does not run.
+- **Decision 7 — `anna` never starts a program that the project brings.** It calls `git` before every isolated command and `kill` at the
+  time limit, outside and with nobody asked. With a folder of the project in the PATH, as `PATH_add node_modules/.bin` leaves it, the
+  `git` that one command planted there ran outside on the next one (found in review; here, in 5 of 6 arrangements of root, subfolder and
+  worktree kept inside the repository). So its programs come only from folders outside the repository, and so do the helpers that `git`
+  looks for in the PATH (`src/subprocess.rs`). A command that only reads gets the system's `ls` for the same reason. The code of
+  the project, and what a person approved, get the PATH of the person: that one is their choice.
 - **Not covered, and known:**
   - The network. It is the next stage, and it also closes the abstract sockets: today an X11 desktop answers an isolated command
     (measured), which can see the screen and type.

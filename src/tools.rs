@@ -591,7 +591,7 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: 
     let mut cmd = match &mut jaula {
         Some(j) => j.comando(command),
         None => {
-            let mut c = subprocess::command("sh");
+            let mut c = subprocess::da_pessoa("sh");
             c.arg("-c").arg(command);
             c
         }
@@ -1555,6 +1555,12 @@ fn cap(s: &str, max: usize) -> String {
 fn run_git(root: &Path, args: &[&str]) -> String {
     let mut git = match args {
         [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(cmd, rest),
+        // The person approved it, and its hooks run with what they have in their own terminal.
+        ["commit", ..] => {
+            let mut git = subprocess::da_pessoa("git");
+            git.args(args);
+            git
+        }
         _ => {
             let mut git = subprocess::command("git");
             git.args(args);

@@ -312,7 +312,8 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   reaches the service. Databases of some systems listen in `/var/lib`, and a project can have one inside it (found in review). `anna` reads
   in `/proc/net/unix` who listens on a file that stays in sight, puts a socket of its own over each, and the person opens it like a port.
   Some of the names there are relative (`./.overmind.sock`) and start from the folder that the program was in, so they are looked for in every
-  folder that a program is in now, and in the project.
+  folder that a program is in now, and in the project. The folders above each one cannot be moved by the command: one that moved
+  `tmp/sockets` left the service open to the next command, which looked for it by the old name (found in review).
 - **Not covered, and known:**
   - An open port is open for everything that runs with no card in that project.
   - Ports below 1024, such as a local web server on 80. Nobody can listen there from inside, so `anna` does not see them being tried: the
@@ -321,8 +322,9 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
     talk to the machine that runs it. sandbox-runtime refuses them with a seccomp filter.
   - A service that listens on a file and is not in the list of this machine's network when the command starts: one that a container opened in a
     folder it shares, or one that started later.
-  - One whose file is not where its name says: it was renamed, or the name is relative and the program left that folder or belongs to another
-    account.
+  - One whose file is not where its name says: the person or the service moved it; a folder in the name is a symbolic link inside the project, which
+    a command can point elsewhere for the next one (measured); or the name is relative, and the program left that folder or belongs to
+    another account. And one with a line break in its name, or a relative name that starts with `@`.
   - What is left in the project, and leaves later in a command that the person approved, or in a server of theirs that reloads when a
     file changes.
   - macOS and Windows.

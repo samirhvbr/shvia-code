@@ -666,15 +666,6 @@ mod linux {
         let (ha, faltam) = protegidos(&raiz, ganchos, uso == Uso::Codigo);
         // An empty folder that is there may be one that another `anna` is still marking as its own.
         let fim = Fim::preparar(faltam.iter().chain(ha.iter().filter(|p| vazia(p)))).map_err(|e| format!("não consegui proteger o projeto: {e}"))?;
-        // A mount protects a path only while the folders above it stay put: moving `tools` away and making another gets past the one on
-        // `tools/hooks` (measured). A mount point cannot be moved, so each folder in between is mounted on itself.
-        let acima: BTreeSet<&Path> = ha.iter().chain(&faltam).flat_map(|p| p.ancestors().skip(1).take_while(|x| *x != raiz)).collect();
-        acima.into_iter().filter(|p| !ha.iter().any(|h| p.starts_with(h))).for_each(|p| a.em_si("--bind", p));
-        ha.iter().for_each(|p| a.em_si("--ro-bind", p));
-        for p in &faltam {
-            a.vazia(p);
-            a.0.extend(["--remount-ro".into(), p.into()]);
-        }
         let (mut ponte, mut canal, mut porteiro) = (None, None, Vec::new());
         if !com_rede && uso != Uso::Leitura {
             let anna = rede::programa().ok_or("não achei o programa da própria anna")?;
@@ -685,11 +676,26 @@ mod linux {
                 mostrada || !escondidas.iter().map(PathBuf::as_path).chain(["/tmp", "/dev"].map(Path::new)).any(|e| p.starts_with(e))
             };
             let (p, entrada, servicos) = rede::Ponte::nova(&liberadas, &raiz, a_vista, &pasta_da_anna()?).map_err(|e| format!("não consegui isolar a rede: {e}"))?;
-            p.falsos.iter().for_each(|(falso, real)| a.ligar("--ro-bind", falso, real));
             porteiro.extend([rede::DENTRO.into(), rede::PORTEIRO.into()]);
             porteiro.extend(servicos.into_iter().chain(["--".into()]));
             (ponte, canal) = (Some(p), Some(entrada));
         }
+        let falsos = ponte.as_ref().map_or(&[][..], |p| &p.falsos);
+        // A mount protects a path only while the folders above it stay put: moving `tools` away and making another gets past the one on
+        // `tools/hooks`, and a socket whose folder was moved is not where its name says when the next command starts (both measured). A
+        // mount point cannot be moved, so each folder between it and the one that the command may write in is mounted on itself.
+        let entre = |p: &'_ PathBuf| -> Vec<PathBuf> {
+            let gravavel = p.ancestors().skip(1).position(|x| abertas.iter().any(|a| a == x));
+            p.ancestors().skip(1).take(gravavel.unwrap_or(0)).map(PathBuf::from).collect()
+        };
+        let acima: BTreeSet<PathBuf> = ha.iter().chain(&faltam).chain(falsos.iter().map(|(_, real)| real)).flat_map(entre).collect();
+        acima.iter().filter(|p| !ha.iter().any(|h| p.starts_with(h))).for_each(|p| a.em_si("--bind", p));
+        ha.iter().for_each(|p| a.em_si("--ro-bind", p));
+        for p in &faltam {
+            a.vazia(p);
+            a.0.extend(["--remount-ro".into(), p.into()]);
+        }
+        falsos.iter().for_each(|(falso, real)| a.ligar("--ro-bind", falso, real));
         a.0.extend(["--chdir".into(), raiz.into()]);
         a.0.extend(porteiro);
         let visiveis = ferramentas.into_iter().chain(repositorio).chain(abertas).collect();

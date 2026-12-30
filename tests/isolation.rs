@@ -351,7 +351,8 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
     let [fixa, sorteada] = portas.map(|p| p.to_string());
     // And two that listen on a file: next to the project, where the config lets a command read, and inside it. This one gives a name that starts
     // from the folder its program is in, as Overmind does with `./.overmind.sock`.
-    let arquivos = [c.home.0.join("biblioteca/servico.sock"), c.projeto.join("servico.sock")];
+    let arquivos = [c.home.0.join("biblioteca/s.sock"), c.projeto.join("tmp/s/x.sock")];
+    fs::create_dir_all(arquivos[1].parent().unwrap()).unwrap();
     let relativo = arquivos[1].strip_prefix(std::env::current_dir().unwrap()).unwrap();
     for servico in [UnixListener::bind(&arquivos[0]).unwrap(), UnixListener::bind(relativo).unwrap()] {
         std::thread::spawn(move || servico.incoming().for_each(|s| s.unwrap().write_all(b"aberto\n").unwrap()));
@@ -361,9 +362,12 @@ fn the_network_is_closed_and_the_person_opens_what_was_missing() {
     let nome = [b"\xff\xfe-", std::process::id().to_string().as_bytes()].concat();
     let _estranho = UnixListener::bind_addr(&SocketAddr::from_abstract_name(nome).unwrap()).unwrap();
     let porta = |p: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{p}; read -r l <&3; test \"$l\" = aberto'");
-    let arquivo = |p: &String| format!("perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un(shift)); exit(<S> ne qq(aberto\n))' {p}");
-    let cada = [porta(&fixa), porta(&sorteada), arquivo(&arquivos[0]), arquivo(&arquivos[1])];
-    let servicos = format!("f=0; {} test $f = 0", cada.map(|u| format!("{u} || f=1;")).concat());
+    // From the project: the address of a socket fits 108 bytes, and the whole path may not.
+    let arquivo = |p: &str| format!("perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un(shift)); exit(<S> ne qq(aberto\n))' {p}");
+    let cada = [porta(&fixa), porta(&sorteada), arquivo("../biblioteca/s.sock"), arquivo("tmp/s/x.sock")];
+    // The first command tries to move the folder of the last one away, for the next to find it where nobody covers it.
+    let move_a_pasta = "test -e tentou || { touch tentou; mv tmp/s tmp/outra; }";
+    let servicos = format!("{move_a_pasta}; f=0; {} test $f = 0", cada.map(|u| format!("{u} || f=1;")).concat());
     // A route, and not an interface: some kernels put a few in every network.
     let internet = r#"tail -n +2 /proc/net/route | grep -q . || { bash -c 'echo > /dev/udp/192.0.2.1/9'; false; }"#;
     let roteiro = |teste: &str| fs::write(c.projeto.join("tentativas.sh"), format!("{{ {teste}; }} && ! test -e \"$HOME/.minha_chave\"\n")).unwrap();

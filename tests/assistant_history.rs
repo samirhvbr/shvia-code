@@ -89,7 +89,10 @@ fn gateway() -> (String, thread::JoinHandle<Vec<Value>>) {
             let deadline = Instant::now() + TIMEOUT;
             let mut stream = loop {
                 match listener.accept() {
-                    Ok((stream, _)) => break stream,
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).unwrap(); // on macOS it takes after the listener
+                        break stream;
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(Instant::now() < deadline, "gateway request timed out");
                         thread::sleep(Duration::from_millis(10));

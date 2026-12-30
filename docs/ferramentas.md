@@ -267,7 +267,7 @@ A command of the allowlist runs whatever the project says (`make test`, `npm run
 | | Inside |
 |---|---|
 | Home folder | An empty one that lasts for the command. Of the real one, only development tools and what they fetched before (`.cargo/registry`, `.nvm`, Playwright's browsers, the folders on the `PATH`…), read-only. `.gitconfig` comes in only when it has no password or token in it |
-| Project | Reads all of it. Does not write in `.git`, in the files that run code later (`.vscode/`, `.mcp.json`, `.husky/`, the hooks folder…) nor in the ones that instruct an agent (`AGENTS.md`…). While it runs, the project shows an empty folder in the place of each of `.git`, `.vscode`, `.idea`, `.claude`, `.cursor`, `.codex`, `.gemini` and the hooks folder that is missing |
+| Project | Reads all of it. At the top of it, does not write in `.git`, in the files that run code later (`.vscode/`, `.mcp.json`, `.husky/`, the hooks folder…) nor in the ones that instruct an agent (`AGENTS.md`…). When they do not exist, it can make them, except for `.git`, `.vscode`, `.idea`, `.claude`, `.cursor`, `.codex`, `.gemini` and the hooks folder: while it runs, the project shows an empty folder in the place of each of these |
 | `/tmp` | One of the repository's own, kept between commands and shared by its worktrees. It starts empty, so the first run can be slower |
 | Everything else on the disk | Read-only. `/mnt`, `/media` and `/var/tmp` look empty |
 | Docker, D-Bus, `systemd --user`, tmux, the ssh agent | Out of reach |
@@ -283,8 +283,8 @@ A command of the allowlist runs whatever the project says (`make test`, `npm run
 - **Without bubblewrap,** or where the system does not allow it, commands run as before and a warning says so, once. `anna config`
   shows the state. It costs about 60 ms per command.
 - **What it does not stop:** sending over the network what the command can read, the project's `.env` included; reading what is outside
-  the home folder; leaving code in the project that runs later, when you run the project; and, on an X11 desktop, reaching the
-  screen and the keyboard. If you replace a protected
+  the home folder; leaving code in the project that runs later, when you run the project, or a new `.mcp.json`, `AGENTS.md`, `.husky/` or
+  `packages/a/.vscode/` where there was none; and, on an X11 desktop, reaching the screen and the keyboard. If you replace a protected
   file while a command runs (an editor that saves with a rename, `git checkout`), the new one is protected from the next command on.
   macOS and Windows have none of this yet.
 

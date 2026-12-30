@@ -258,6 +258,8 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
     (measured), which can see the screen and type.
   - What is outside the home folder, and the project's own `.env`.
   - The project itself stays writable: what a command leaves in it can run when the person runs the project.
+  - A file that runs code later or instructs an agent, where there was none, unless it is in a folder of decision 4: `.mcp.json`, `.envrc`,
+    `AGENTS.md`, `.husky/`. And all of them below the top of the project (`packages/a/.vscode/tasks.json`).
   - A protected name that is a symbolic link can be swapped for another file.
   - A protected file that somebody replaces from outside while a command runs: an editor that saves with a rename, `git checkout`. What
     covered it goes away with the old one, and the command can write to the new one until it ends (measured).

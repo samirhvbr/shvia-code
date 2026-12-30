@@ -31,7 +31,7 @@ sessions, excessive requests/cost, unsafe dependencies and an impostor gateway.
    flag. These are classification/approval controls, not a guarantee that every destructive
    operation can be recognized. **Since 0.18.0, on Linux with bubblewrap, a command that nobody
    approved also runs isolated** (`src/isolamento.rs`, ADR-007): the home folder is out of sight
-   except for development tools, `.git` and the files that run code later are read-only, and the
+   except for development tools, the project's `.git` and files that run code later are read-only, and the
    sockets that run commands elsewhere (Docker, D-Bus, tmux) are out of reach. Leaving it asks, and
    no session approval covers that. The network stays open, an X11 desktop is still reachable, and
    approved commands are not isolated: it limits what a project's tests can take from the person,

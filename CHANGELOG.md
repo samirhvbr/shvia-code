@@ -7,7 +7,7 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
 - `make test`, `npm run …`, `cargo test` and the rest of the automatic list still run with no card, and now they run inside bubblewrap:
   the home folder is out of sight, except for development tools; they write only in the project and in a `/tmp` of the repository's own;
-  `.git` and the files that run code later are read-only; Docker, D-Bus and tmux are out of reach. Measured on 0.17.0: with no card, a
+  the project's `.git` and files that run code later are read-only; Docker, D-Bus and tmux are out of reach. Measured on 0.17.0: with no card, a
   project's `make test` read a secret outside it, wrote outside it, planted a git hook, and sent the secret away.
 - A command that a person approved runs as before. So does everything at the Full level, and everything where there is no bubblewrap
   (`sudo apt install bubblewrap`), which `anna` says once.

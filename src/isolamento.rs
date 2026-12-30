@@ -335,7 +335,9 @@ mod linux {
     pub fn experimentar(ajuste: &Ajuste, raiz: &Path) -> Estado {
         let mut motivo = String::new();
         let mut testar = |com_rede: bool| {
-            for sem_novo in [true, false] {
+            // Twice, or one stumble leaves the whole session without that option: bubblewrap fails when a disk of the machine goes away while
+            // it starts, and Docker takes one away with each container (1 in 5,000 starts, measured).
+            for sem_novo in [true, true, false] {
                 SEM_USERNS_NOVO.store(sem_novo, Ordering::Relaxed);
                 let erro = match montar(ajuste, raiz, Uso::Ensaio, com_rede).map(|mut j| j.comando("true").current_dir("/").output()) {
                     Ok(Ok(o)) if o.status.success() => return true,

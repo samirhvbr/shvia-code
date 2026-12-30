@@ -238,11 +238,19 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 - **Decision 3 — the whole `.git` is read-only.** Protecting the hooks and the config is not enough: a `.git/commondir`, or a repository
   inside the project put in the index, makes the person's next `git status` run code (both measured). For the same reason the
   `.git` of each submodule is read-only too. Nothing on the automatic list writes there.
-- **Decision 4 — leaving asks, once for each line and session.** `outside_sandbox: true` turns the request into `Policy::Always`, so that
+- **Decision 4 — an empty folder holds the place of what is missing, until nothing can use it.** With no `.vscode` in the project, a command
+  would make `.vscode/tasks.json`. What covers that place needs a folder under it, in the real project, and goes away with that folder, for
+  everybody at once. So each `anna` locks the folders that its command needs, and the last one out takes them away, after it killed
+  everything the command left running and saw it end (`src/fim.rs`). The lock is on the folder itself, so that it does not depend on
+  the user nor on `TMPDIR`. The review of 30/12/2026 found that another `anna` that ended first opened the place; measuring it showed that a
+  single one did too: bubblewrap ends before what is inside, and a task of the editor was planted by 33 of 40 commands that the time
+  limit stopped. A hostile command also kept `anna` waiting 40 seconds past the limit. Only folders are held: an empty `.mcp.json` or
+  `AGENTS.md` would be read by whoever opens the project meanwhile.
+- **Decision 5 — leaving asks, once for each line and session.** `outside_sandbox: true` turns the request into `Policy::Always`, so that
   neither a remembered «Sempre» nor the page's Auto answers it: the model asks because of what the project printed. The yes is good for
   that exact line until the process exits. A suite that needs Docker would otherwise ask at every run, and a question that always comes
   is one that nobody reads.
-- **Decision 5 — where there is no isolation, commands run as before, and `anna` says so once.** bubblewrap is not a requirement of the
+- **Decision 6 — where there is no isolation, commands run as before, and `anna` says so once.** bubblewrap is not a requirement of the
   product, and refusing the automatic list without it would send everything to cards. When the isolation exists and fails for one
   command, that command does not run.
 - **Not covered, and known:**
@@ -251,6 +259,10 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   - What is outside the home folder, and the project's own `.env`.
   - The project itself stays writable: what a command leaves in it can run when the person runs the project.
   - A protected name that is a symbolic link can be swapped for another file.
+  - A protected file that somebody replaces from outside while a command runs: an editor that saves with a rename, `git checkout`. What
+    covered it goes away with the old one, and the command can write to the new one until it ends (measured).
+  - An `anna` that is killed (`kill -9`) takes its command with it, and does not wait for it. The empty folders stay, and the next one
+    takes them away.
   - What the page's Auto level approves by its own rules. It reaches `anna` as an approval; telling them apart needs a page change.
   - macOS and Windows.
 - **Where it comes from:** the use of bubblewrap, and the list of files a command must not write, follow

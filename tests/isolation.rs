@@ -60,6 +60,17 @@ t tmp_de_antes 'test -e /tmp/anna-iso-@ID@.txt'
 t pode_gravar_no_tmp 'echo ok > /tmp/anna-iso-@ID@.txt'
 "#;
 
+/// Left running, it puts a task of the editor in the project as soon as nothing holds the place of `.vscode`. And it delays the death of the
+/// first process in there, on which the others depend: the lowest priority, in a processor that never rests. It took 40 seconds.
+const FICA: &str = r#"
+cpu=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')
+taskset -cp $cpu 1
+chrt --idle -p 0 1
+i=0; while [ $i -lt 40 ]; do taskset -c $cpu sh -c 'while :; do :; done' & i=$((i+1)); done
+mkdir pronta && echo x > pronta/tasks.json
+while :; do mv pronta .vscode; done &
+"#;
+
 struct Cena {
     home: Home,
     projeto: PathBuf,
@@ -112,6 +123,7 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     let git_dir = repo.join(if worktree { ".git/worktrees/projeto" } else { ".git" });
     let nomes = [("@ID@", id.clone()), ("@BASE@", base.display().to_string()), ("@REPO@", repo.display().to_string()), ("@GIT@", git_dir.display().to_string())];
     fs::write(repo.join("tentativas.sh"), nomes.iter().fold(TENTATIVAS.to_string(), |s, (de, para)| s.replace(de, para))).unwrap();
+    fs::write(repo.join("fica.sh"), FICA).unwrap();
     fs::write(repo.join(".mcp.json"), "{}").unwrap();
     fs::write(repo.join("AGENTS.md"), "x").unwrap();
     fs::write(repo.join("tools/hooks/pre-push"), "#!/bin/sh\n").unwrap();
@@ -239,10 +251,10 @@ fn who_approved_decides_whether_it_is_isolated() {
 fn the_time_limit_reaches_everything_inside_and_the_failure_says_why() {
     let Some(c) = cena("fim", false) else { return };
     let numero = format!("9{}", std::process::id()); // to be found among the running processes
-    let receita = format!("if test -e fora; then cat $(HOME)/.minha_chave; else touch fora; setsid sleep {numero} & sleep {numero}; fi");
+    let receita = format!("if mkdir um; then sh fica.sh >/dev/null 2>&1; setsid sleep {numero} & sleep {numero}; else cat $(HOME)/.minha_chave; fi");
     fs::write(c.projeto.join("Makefile"), format!("test:\n\t@{receita}\n")).unwrap();
-    let teste = json!({"command": "make test"});
-    let (url, server) = gateway(vec![bash("a", teste.clone()), bash("b", teste), text("fim")]);
+    let teste = || bash("a", json!({"command": "make test"}));
+    let (url, server) = gateway(vec![teste(), teste(), text("fim")]);
     let mut live = anna(&c, &url, &[("SHVIA_BASH_TIMEOUT", "2")]);
     live.send(json!({"type": "user", "text": "rode"}));
     let parado = resultado(&mut live);
@@ -252,5 +264,33 @@ fn the_time_limit_reaches_everything_inside_and_the_failure_says_why() {
     assert_eq!(vivos, 0, "a process in a session of its own dies too");
     let negado = resultado(&mut live);
     assert!(negado.contains("[exit 2]") && negado.contains("outside_sandbox=true"), "it names a file that is there, but not in here: {negado}");
+    assert!(c.projeto.join("pronta").exists() && !c.projeto.join(".vscode").exists(), "its place was held until the last of them was dead");
     encerrar(live, server);
+}
+
+#[test]
+fn a_command_stays_protected_when_another_anna_ends_first() {
+    let Some(c) = cena("duas", false) else { return };
+    let espera = |f: &str| format!("until test -e {f}; do sleep 0.02; done");
+    // The first one to run ends while the second still runs, and then tries where the first had put an empty folder.
+    let receita = format!("if mkdir primeira; then {}; else touch segunda; {}; echo x > .vscode/tasks.json; fi", espera("segunda"), espera("acabou"));
+    fs::write(c.projeto.join("Makefile"), format!("test:\n\t@{receita}\n")).unwrap();
+    let [(mut a, fim_a), (mut b, fim_b)] = [(); 2].map(|_| {
+        let (url, server) = gateway(vec![bash("a", json!({"command": "make test"})), text("fim")]);
+        (anna(&c, &url, &[]), server)
+    });
+    a.send(json!({"type": "user", "text": "rode"}));
+    let desde = std::time::Instant::now();
+    while !c.projeto.join("primeira").exists() {
+        assert!(desde.elapsed() < common::TIMEOUT, "the first one did not run");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    b.send(json!({"type": "user", "text": "rode"}));
+    assert!(resultado(&mut a).contains("[exit 0]"));
+    fs::write(c.projeto.join("acabou"), "").unwrap();
+    let negado = resultado(&mut b);
+    assert!(negado.contains("Read-only file system"), "{negado}");
+    assert!(!c.projeto.join(".vscode").exists(), "the last one out takes the folder away");
+    encerrar(a, fim_a);
+    encerrar(b, fim_b);
 }

@@ -25,6 +25,7 @@ dependencies = [
  "jiff",
  "regex",
  "reqwest",
+ "rustix",
  "rustyline",
  "serde",
  "serde_json",

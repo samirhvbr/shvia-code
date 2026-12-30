@@ -548,7 +548,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     if fora {
         isolamento::liberar(command);
     }
-    let jaula = match (isola && !fora).then(|| isolamento::jaula(root, roda_codigo_do_projeto(command))) {
+    let mut jaula = match (isola && !fora).then(|| isolamento::jaula(root, roda_codigo_do_projeto(command))) {
         Some(Err(motivo)) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou.\n{}", isolamento::DICA),
         jaula => jaula.and_then(Result::ok),
     };
@@ -558,7 +558,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
             fe.warn(&format!("isolamento indisponível: {motivo}. O que roda sem a sua aprovação tem acesso a tudo o que é seu."));
         }
     }
-    let saida = executar_bash(root, automatic.as_deref().unwrap_or(command), timeout_bash(), jaula.as_ref());
+    let saida = executar_bash(root, automatic.as_deref().unwrap_or(command), timeout_bash(), jaula.as_mut());
     let falhou = !saida.ends_with("[exit 0]");
     let barrado = jaula.is_some_and(|j| falhou && (saida.contains("\nERRO: timeout de ") || j.pode_ter_barrado(&saida)));
     if barrado { format!("{saida}\n{}", isolamento::DICA) } else { saida }
@@ -587,9 +587,8 @@ fn roda_codigo_do_projeto(cmd: &str) -> bool {
 /// **bloqueia na escrita** enquanto ninguém lê. Se esperássemos o processo terminar para só
 /// então ler, um comando falante travaria — e o timeout "consertaria" matando um processo
 /// que estava saudável. As duas threas drenam os pipes enquanto o comando corre.
-fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, jaula: Option<&Jaula>) -> String {
-    let mut cmd = match jaula {
-        // Killing the group reaches bubblewrap, and what runs inside dies with it (`--die-with-parent`, a PID namespace of its own).
+fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: Option<&mut Jaula>) -> String {
+    let mut cmd = match &mut jaula {
         Some(j) => j.comando(command),
         None => {
             let mut c = subprocess::command("sh");
@@ -626,6 +625,9 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, jaula: Opti
     let estourou = fim == Fim::Estourou;
 
     let code = filho.wait().ok().and_then(|st| st.code()).unwrap_or(-1);
+    if let Some(j) = jaula {
+        j.encerrar(); // killing the group reaches bubblewrap, and not all that is in there
+    }
     let mut s = saida.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     let err = erro.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     if !err.trim().is_empty() {

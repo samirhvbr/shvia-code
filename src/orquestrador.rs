@@ -407,7 +407,7 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
         ui.note(&format!("  $ {cmd}"));
         // Nobody approves this one either, so it runs isolated; when that may be what made it fail, the person decides.
         let (mut resultado, barrado) = match isolamento::isola(cmd).then(|| isolamento::jaula(root, true)) {
-            Some(Ok(j)) => {
+            Some(Ok(mut j)) => {
                 let saida = rodar(j.comando(&automatic), root);
                 let barrado = saida.as_ref().is_some_and(|(passou, s)| !passou && j.pode_ter_barrado(s));
                 (saida, barrado)

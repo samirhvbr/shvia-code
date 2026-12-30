@@ -14,6 +14,8 @@ mod config;
 mod credencial;
 mod diff;
 mod estagnacao;
+#[cfg(target_os = "linux")]
+mod fim;
 mod frontend;
 mod gate;
 mod guard;

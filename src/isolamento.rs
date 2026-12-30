@@ -87,20 +87,21 @@ pub fn liberar(linha: &str) {
     }
 }
 
-/// One command's isolation. Dropping it takes away the empty folders it had to put in the project.
+/// One command's isolation, dropped after the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Jaula {
     programa: PathBuf,
     args: Vec<std::ffi::OsString>,
-    provisorias: BTreeSet<PathBuf>,
+    #[cfg(target_os = "linux")]
+    fim: crate::fim::Fim,
     /// Out of sight, except for `visiveis`.
     escondidas: Vec<PathBuf>,
     visiveis: Vec<PathBuf>,
 }
 
 impl Jaula {
-    /// `sh -c <linha>`, inside.
-    pub fn comando(&self, linha: &str) -> Command {
+    /// `sh -c <linha>`, inside. Once.
+    pub fn comando(&mut self, linha: &str) -> Command {
         let mut c = crate::subprocess::command(&self.programa);
         // The temporary folder is the one mounted on /tmp.
         for v in ["TMPDIR", "TMP", "TEMP"] {
@@ -109,8 +110,16 @@ impl Jaula {
         // The home folder does not last, and this `/tmp` does. Without a cache that does, Go rebuilds everything, npm downloads again, and
         // it asks the network for its own latest version at every run.
         c.env("GOCACHE", "/tmp/go-build").env("npm_config_cache", "/tmp/npm").env("npm_config_update_notifier", "false");
+        #[cfg(target_os = "linux")]
+        self.fim.acompanhar(&mut c);
         c.args(&self.args).args(["sh", "-c", linha]);
         c
+    }
+
+    /// Ends what the command left running in there, which may still hold its output open.
+    pub fn encerrar(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.fim.esvaziar();
     }
 
     /// Did the isolation make this command fail? Only a guess, from what it printed.
@@ -143,14 +152,6 @@ impl Jaula {
     }
 }
 
-impl Drop for Jaula {
-    fn drop(&mut self) {
-        for p in &self.provisorias {
-            let _ = std::fs::remove_dir(p); // only an empty one goes
-        }
-    }
-}
-
 /// The isolation for one command in this project. An error is not a reason to run without it. `roda_codigo`: the command runs code
 /// of the project, and does not only read.
 pub fn jaula(raiz: &Path, roda_codigo: bool) -> Result<Jaula, String> {
@@ -171,6 +172,7 @@ pub const DICA: &str = "[isolado] Este comando roda sem ninguém aprovar, por is
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{Ajuste, Estado, Jaula};
+    use crate::fim::{nossa, vazia, Fim};
     use crate::{guard, subprocess, tools::eh_arquivo_de_instrucao};
     use std::collections::BTreeSet;
     use std::ffi::{OsStr, OsString};
@@ -236,7 +238,7 @@ mod linux {
         for sem_novo in [true, false] {
             SEM_USERNS_NOVO.store(sem_novo, Ordering::Relaxed);
             let saida = match montar(ajuste, raiz, false) {
-                Ok(j) => j.comando("true").current_dir("/").output(),
+                Ok(mut j) => j.comando("true").current_dir("/").output(),
                 Err(e) => return Estado::Indisponivel(e),
             };
             match saida {
@@ -332,10 +334,10 @@ mod linux {
         }
         let (mut ha, mut faltam) = (BTreeSet::new(), BTreeSet::new());
         for p in nomes {
-            match p.canonicalize() {
-                Ok(p) => ha.extend(Some(p)),
-                // The highest one missing: whoever makes that one makes the rest.
-                Err(_) => faltam.extend(p.ancestors().take_while(|a| a.symlink_metadata().is_err()).last().map(Path::to_path_buf)),
+            // The highest one missing: whoever makes that one makes the rest. One that another `anna` put there is missing too.
+            match p.ancestors().take_while(|a| a.symlink_metadata().is_err() || nossa(a)).last() {
+                Some(a) => drop(faltam.insert(a.to_path_buf())),
+                None => ha.extend(p.canonicalize().ok()),
             }
         }
         let no_projeto = |p: &PathBuf| p.starts_with(raiz) && p != raiz && !p.components().any(|c| c == Component::ParentDir);
@@ -427,17 +429,19 @@ mod linux {
         abertas.iter().for_each(|p| a.em_si("--bind", p));
 
         let (ha, faltam) = protegidos(&raiz, ganchos, roda_codigo);
+        // An empty folder that is there may be one that another `anna` is still marking as its own.
+        let fim = Fim::preparar(faltam.iter().chain(ha.iter().filter(|p| vazia(p)))).map_err(|e| format!("não consegui proteger o projeto: {e}"))?;
         // A mount protects a path only while the folders above it stay put: moving `tools` away and making another gets past the one on
         // `tools/hooks` (measured). A mount point cannot be moved, so each folder in between is mounted on itself.
         let acima: BTreeSet<&Path> = ha.iter().chain(&faltam).flat_map(|p| p.ancestors().skip(1).take_while(|x| *x != raiz)).collect();
         acima.into_iter().filter(|p| !ha.iter().any(|h| p.starts_with(h))).for_each(|p| a.em_si("--bind", p));
         ha.iter().for_each(|p| a.em_si("--ro-bind", p));
         for p in &faltam {
-            a.vazia(p); // bubblewrap makes the folder; `Drop` takes it away
+            a.vazia(p);
             a.0.extend(["--remount-ro".into(), p.into()]);
         }
         a.0.extend(["--chdir".into(), raiz.into()]);
         let visiveis = ferramentas.into_iter().chain(repositorio).chain(abertas).collect();
-        Ok(Jaula { programa, args: a.0, provisorias: faltam, escondidas, visiveis })
+        Ok(Jaula { programa, args: a.0, fim, escondidas, visiveis })
     }
 }

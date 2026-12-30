@@ -35,6 +35,7 @@ src/
   tools.rs       Eleven-tool registry, file/search/edit/shell/Git/task execution and classification.
   guard.rs       Requested-name denylist and canonical project-path helpers.
   isolamento.rs  Isolation of the commands nobody approved, through bubblewrap on Linux (0.18.0).
+  fim.rs         The end of an isolated command: kills what is left in there, then takes away the empty folders it needed (0.18.0).
   interrupcao.rs Turn stop flag: Ctrl-C handler, NDJSON stdin reader for `cancel` and `credential`, turn guard.
   credencial.rs  The gateway key a host can replace while `anna` runs (0.16.0).
   runner.rs      Local/host runners and the read-only role decorator.

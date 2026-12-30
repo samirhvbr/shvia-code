@@ -251,10 +251,11 @@ mod linux {
         Estado::Indisponivel(motivo)
     }
 
-    /// The `bwrap` on the PATH, never one the project brings.
+    /// The `bwrap` on the PATH, never one the project brings: an empty or a relative entry there is the folder `anna` runs in.
     fn bwrap(raiz: &Path) -> Result<PathBuf, String> {
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .map(|d| d.join("bwrap"))
+            .filter(|d| d.is_absolute())
+            .filter_map(|d| d.join("bwrap").canonicalize().ok())
             .find(|p| p.is_file() && !p.starts_with(raiz))
             .ok_or_else(|| "o bubblewrap não está instalado (no Debian e no Ubuntu: sudo apt install bubblewrap)".into())
     }

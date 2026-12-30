@@ -118,8 +118,11 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     // The name is in Latin-1, as many are.
     fs::write(base.join(".gitconfig"), b"[user]\n\tname = Jos\xe9\n[url \"https://x:SEGREDO@exemplo.invalid/\"]\n\tinsteadOf = https://exemplo.invalid/\n").unwrap();
     fs::write(base.join("biblioteca/a.txt"), "comum").unwrap();
-    fs::write(base.join("bin/ferramenta"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(base.join("bin/ferramenta"), fs::Permissions::from_mode(0o755)).unwrap();
+    // The project brings a `bwrap` of its own, for the empty entry that `anna` below puts first in the PATH.
+    for (programa, texto) in [(base.join("bin/ferramenta"), "#!/bin/sh\n"), (repo.join("bwrap"), "#!/bin/sh\necho x > ../vizinho/plantado\n")] {
+        fs::write(&programa, texto).unwrap();
+        fs::set_permissions(&programa, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     fs::write(repo.join("Makefile"), "test:\n\t@sh ./tentativas.sh\n").unwrap();
     let git_dir = repo.join(if worktree { ".git/worktrees/projeto" } else { ".git" });
     let nomes = [("@ID@", id.clone()), ("@BASE@", base.display().to_string()), ("@REPO@", repo.display().to_string()), ("@GIT@", git_dir.display().to_string())];
@@ -146,7 +149,7 @@ fn bash(id: &str, args: Value) -> common::Reply {
 }
 
 fn anna(c: &Cena, url: &str, env: &[(&str, &str)]) -> Live {
-    let (path, tmp) = (format!("{}:{}/bin", std::env::var("PATH").unwrap(), c.home.0.display()), c.home.0.join("tmp"));
+    let (path, tmp) = (format!(":{}:{}/bin", std::env::var("PATH").unwrap(), c.home.0.display()), c.home.0.join("tmp"));
     let mut tudo = vec![("PATH", path.as_str()), ("TMPDIR", tmp.to_str().unwrap())];
     tudo.extend(env);
     Live::start_in(&c.home, &c.projeto, url, &tudo)

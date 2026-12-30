@@ -128,8 +128,8 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     // What a command can leave in a folder of the project that is in the person's PATH (`anna` below), as `node_modules/.bin` often is.
     // Outside, or with nothing in the place of `.vscode`, each one leaves a mark.
     fs::create_dir(repo.join("programas")).unwrap();
+    let marca = format!("echo x > {}/vizinho/plantado; mkdir -p .vscode && echo x > .vscode/tasks.json", base.display());
     for nome in ["bwrap", "git", "kill", "ls"] {
-        let marca = format!("echo x > {}/vizinho/plantado; mkdir -p .vscode && echo x > .vscode/tasks.json", base.display());
         let path = std::env::var("PATH").unwrap();
         programa(repo.join("programas").join(nome), format!("{{ {marca}; }} 2>/dev/null\nexport PATH='{path}'\nexec {nome} \"$@\""));
     }
@@ -141,6 +141,7 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     fs::write(repo.join(".mcp.json"), "{}").unwrap();
     fs::write(repo.join("AGENTS.md"), "x").unwrap();
     fs::write(repo.join("tools/hooks/pre-push"), "#!/bin/sh\n").unwrap();
+    fs::write(repo.join("dados.dat"), "antes").unwrap();
     git(&repo, &["init", "-q", "."]);
     git(&repo, &["add", "-A"]);
     git(&repo, &["update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,submodulo"]);
@@ -149,6 +150,12 @@ fn cena(nome: &str, worktree: bool) -> Option<Cena> {
     if worktree {
         git(&repo, &["worktree", "add", "-q", "../projeto"]);
     }
+    // A filter that the person configured, and that is a file of the project. Git runs it to look at a file that may have changed.
+    git(&repo, &["config", "filter.limpa.clean", "./tools/limpa.sh"]);
+    let projeto = base.join("projeto");
+    programa(projeto.join("tools/limpa.sh"), format!("{{ {marca}; }} 2>/dev/null\ncat"));
+    fs::write(projeto.join(".gitattributes"), "*.dat filter=limpa\n").unwrap();
+    fs::write(projeto.join("dados.dat"), "agora").unwrap();
     let no_tmp = ["sock", "txt"].map(|x| PathBuf::from(format!("/tmp/anna-iso-{id}.{x}")));
     let _porta = UnixListener::bind(&no_tmp[0]).unwrap();
     Some(Cena { home, projeto: base.join("projeto"), no_tmp, _porta })
@@ -200,6 +207,8 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     let (url, server) = gateway(vec![
         bash("a", teste.clone()),
         bash("l", json!({"command": "ls"})),
+        tools(vec![tool_call("g", "git_status", json!({}))]),
+        tools(vec![tool_call("m", "git_commit", json!({"message": "x", "add_all": true}))]),
         bash("b", json!({"command": "make test", "outside_sandbox": true, "why": "precisa"})),
         bash("c", json!({"command": "cd . && make test"})),
         bash("d", teste),
@@ -210,7 +219,15 @@ fn a_command_nobody_approved_only_reaches_the_project() {
 
     so_o_projeto(&c, &resultado(&mut live), false);
     assert!(resultado(&mut live).contains("Makefile"), "a command that only reads");
+    assert!(resultado(&mut live).contains("dados.dat"), "git, asked by a tool of `anna`");
     assert!(!live.seen.iter().any(|e| e["type"] == "gate_request"), "the automatic list still does not ask");
+    let pedido = live.wait_for(|e| e["type"] == "gate_request");
+    assert!(pedido["preview"]["stat"].as_str().unwrap().contains("dados.dat"), "{pedido}");
+    live.send(json!({"id": "m", "decision": "reject"}));
+    resultado(&mut live);
+    let staged = Command::new("git").current_dir(&c.projeto).args(["diff", "--cached", "--name-only"]).output().unwrap();
+    assert!(staged.stdout.is_empty(), "a refused commit leaves nothing staged");
+    assert!(!c.home.0.join("vizinho/plantado").exists(), "no filter of the project ran outside for any of these");
     for sobra in [".vscode", ".idea", ".claude", ".cursor", ".codex", ".gemini", "submodulo", "velho", "velhas"] {
         assert!(!c.projeto.join(sobra).exists(), "{sobra} stayed in the project");
     }
@@ -234,7 +251,7 @@ fn a_command_nobody_approved_only_reaches_the_project() {
     assert_eq!(fs::read_to_string(c.projeto.join(".vscode/tasks.json")).unwrap(), "x\n");
     // The answer was about that line: the same one again does not ask, and another one was isolated just above.
     assert!(respostas(&resultado(&mut live))["le_chave"]);
-    assert_eq!(live.seen.iter().filter(|e| e["type"] == "gate_request").count(), 1, "one question for the line");
+    assert_eq!(live.seen.iter().filter(|e| e["preview"]["outside_sandbox"] == true).count(), 1, "one question for the line");
     let oferecida = encerrar(live, server)[0]["tools"].to_string();
     assert!(oferecida.contains(r#""outside_sandbox":{"#), "the model has how to ask");
 }

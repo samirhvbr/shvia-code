@@ -259,6 +259,9 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   worktree kept inside the repository). So its programs come only from folders outside the repository, and so do the helpers that `git`
   looks for in the PATH (`src/subprocess.rs`). A command that only reads gets the system's `ls` for the same reason. The code of
   the project, and what a person approved, get the PATH of the person: that one is their choice.
+- **Decision 8 — git counts as code of the project.** To see whether a file changed it runs the filters that the person configured, and one of
+  them can be a file of the project (`filter.x.clean = ./tools/clean.sh`), which an isolated command can change. So `git_status` and
+  `git_diff` run isolated, like `git status` in `bash`, and `git_commit` stages only after the yes (found in review).
 - **Not covered, and known:**
   - The network. It is the next stage, and it also closes the abstract sockets: today an X11 desktop answers an isolated command
     (measured), which can see the screen and type.
@@ -269,6 +272,8 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   - A protected name that is a symbolic link can be swapped for another file.
   - A protected file that somebody replaces from outside while a command runs: an editor that saves with a rename, `git checkout`. What
     covered it goes away with the old one, and the command can write to the new one until it ends (measured).
+  - The picture that `anna` takes before a write that the person approved, or a remembered «Sempre» did (`checkpoint.rs`). Its `git add -A` needs to
+    write in `.git`, so it runs outside, with a filter like the one of decision 8 when the person has one.
   - An `anna` that is killed (`kill -9`) takes its command with it, and does not wait for it. The empty folders stay, and the next one
     takes them away.
   - What the page's Auto level approves by its own rules. It reaches `anna` as an approval; telling them apart needs a page change.

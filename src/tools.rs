@@ -564,10 +564,11 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     if barrado { format!("{saida}\n{}", isolamento::DICA) } else { saida }
 }
 
-/// Of the automatic list, the ones that run whatever the project says, and do not only read.
+/// Of the automatic list, the ones that run whatever the project says, and do not only read. Git is one of them: to see whether a file
+/// changed it runs the filters that the person configured, and those can be files of the project (`filter.x.clean = ./tools/clean.sh`).
 fn roda_codigo_do_projeto(cmd: &str) -> bool {
     segmentos_de_comando(cmd).iter().any(|seg| {
-        comando_e_args(seg).is_some_and(|(c, _)| matches!(c.as_str(), "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest"))
+        comando_e_args(seg).is_some_and(|(c, _)| matches!(c.as_str(), "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" | "git"))
     })
 }
 
@@ -1530,10 +1531,15 @@ fn preparar_segmento_auto(seg: &str) -> String {
     format!("git {global} {cmd} {local}{args}")
 }
 
-pub(crate) fn git_leitura(cmd: &str, args: &[&str]) -> std::process::Command {
-    let mut git = subprocess::command("git");
-    git.args(GIT_LEITURA).arg(cmd).args(opcoes_git_leitura(cmd)).args(args);
-    git
+/// `git status` and `git diff`, which nobody approves, isolated like the same command in `bash` (`roda_codigo_do_projeto`).
+pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let palavras = [GIT_LEITURA, &[cmd], opcoes_git_leitura(cmd), args].concat();
+    if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
+        let mut jaula = isolamento::jaula(root, true).map_err(std::io::Error::other)?;
+        // The words are all from this file: none of them needs quotes.
+        return jaula.comando(&format!("git {}", palavras.join(" "))).current_dir(root).output();
+    }
+    subprocess::command("git").args(palavras).current_dir(root).output()
 }
 
 fn cap(s: &str, max: usize) -> String {
@@ -1553,21 +1559,12 @@ fn cap(s: &str, max: usize) -> String {
 // ── Git (C2) ────────────────────────────────────────────────────────────────
 
 fn run_git(root: &Path, args: &[&str]) -> String {
-    let mut git = match args {
-        [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(cmd, rest),
+    let saida = match args {
+        [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(root, cmd, rest),
         // The person approved it, and its hooks run with what they have in their own terminal.
-        ["commit", ..] => {
-            let mut git = subprocess::da_pessoa("git");
-            git.args(args);
-            git
-        }
-        _ => {
-            let mut git = subprocess::command("git");
-            git.args(args);
-            git
-        }
+        _ => subprocess::da_pessoa("git").args(args).current_dir(root).output(),
     };
-    match git.current_dir(root).output() {
+    match saida {
         Ok(o) => {
             let out = String::from_utf8_lossy(&o.stdout);
             let err = String::from_utf8_lossy(&o.stderr);
@@ -1583,19 +1580,20 @@ fn git_commit(root: &Path, message: &str, add_all: bool, id: &str, fe: &mut dyn 
     if message.trim().is_empty() {
         return "ERRO: mensagem de commit vazia.".into();
     }
-    if add_all {
-        let _ = run_git(root, &["add", "-A"]);
+    // `git add` waits for the yes: before 0.18.0 a refused commit left everything staged, and the filters of the project had already run.
+    let muda = if add_all { run_git(root, &["status", "--short"]) } else { run_git(root, &["diff", "--staged", "--stat"]) };
+    if muda.starts_with("ERRO") {
+        return muda;
     }
-    let staged = run_git(root, &["diff", "--staged", "--stat"]);
-    if staged.starts_with("ERRO") {
-        return staged;
+    if muda == "(sem saída)" {
+        return if add_all { "ERRO: nada mudou, não há o que commitar." } else { "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes)." }.into();
     }
-    if staged == "(sem saída)" {
-        return "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes).".into();
-    }
-    let preview = Preview::Commit { stat: staged.as_str(), message };
+    let preview = Preview::Commit { stat: muda.as_str(), message };
     if !fe.approve(Policy::Confirm, "git_commit", id, &preview) {
         return "RECUSADO: commit cancelado pelo usuário.".into();
+    }
+    if add_all {
+        let _ = run_git(root, &["add", "-A"]);
     }
     run_git(root, &["commit", "-m", message])
 }

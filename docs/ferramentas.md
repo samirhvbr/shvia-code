@@ -325,7 +325,8 @@ binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois 
 ```
 Wrappers de `git status --short --branch` / `git diff [--staged]`. Resultado = stdout plus
 stderr, cut at 32 KiB, `(sem saída)` when empty. Git's exit status is not reported, and
-these calls have no timeout.
+these calls have no timeout. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
+that you configured can be a file of the project.
 
 ### `git_commit` · gate: **confirm**
 ```json
@@ -335,15 +336,13 @@ these calls have no timeout.
      "add_all":{"type":"boolean","description":"git add -A antes (default false)."}}}}
 ```
 Mostra o `git diff --staged --stat` (file names and counts, not the patch) + a mensagem,
-confirma, commita. The message is the model's; `anna` suggests none. The repository's Git
+confirma, commita. With `add_all` it shows `git status --short`, new files included, and stages only after
+the yes (0.18.0; before it a refused commit left everything staged). The message is the model's; `anna` suggests none. The repository's Git
 hooks run with no timeout. **`git push` NUNCA é implícito** — só via `bash` explícito (e cai
 no gate destrutivo).
 
-**Current staging caveat:** `add_all=true` runs `git add -A` before the approval
-question; refusing the commit can leave unrelated files staged, including a non-ignored
-file on the secrets denylist. Review this separately from commit approval, and prefer
-explicitly staging intended paths. Still open on 2026-11-05; see the
-[source finding](DOCUMENTATION-REVIEW-20261015.md#status-on-2026-11-05).
+`add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
+list on the card, and prefer staging the paths you want.
 
 ### `todo_write` · gate: auto (0.13.0)
 ```json

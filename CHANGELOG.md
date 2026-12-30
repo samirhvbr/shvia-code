@@ -10,7 +10,8 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
   the project's `.git` and files that run code later are read-only; Docker, D-Bus and tmux are out of reach. Measured on 0.17.0: with no card, a
   project's `make test` read a secret outside it, wrote outside it, planted a git hook, and sent the secret away.
 - `anna` never starts a program of the project by itself: with `node_modules/.bin` in the PATH, a `git` left there ran outside. An approved
-  command still gets your PATH.
+  command still gets your PATH. `git_status` and `git_diff` run isolated too, because of filters that are files of the project.
+- `git_commit` with `add_all` stages only after your yes, and its card lists what changed, new files included. A refused one left all of it staged.
 - A command that a person approved runs as before. So does everything at the Full level, and everything where there is no bubblewrap
   (`sudo apt install bubblewrap`), which `anna` says once.
 - When a command fails because of the isolation, the model can ask to repeat it outside (`outside_sandbox`). That is always a question to

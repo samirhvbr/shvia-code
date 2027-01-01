@@ -13,7 +13,7 @@
 use crate::frontend::Frontend;
 use crate::gate::{Policy, Preview};
 use crate::guard;
-use crate::isolamento::{self, Estado, Jaula};
+use crate::isolamento::{self, Abrir, Estado, Jaula, Rede};
 use crate::nivel::{self, Nivel};
 use crate::subprocess;
 use crate::types::{ToolCall, ToolDef};
@@ -67,14 +67,16 @@ pub fn defs() -> Vec<ToolDef> {
     let mut defs = todas();
     // Said only where it is true: without isolation there is nothing to leave.
     if let Some(d) = defs.iter_mut().find(|d| d.name == "bash" && isolamento::ativo()) {
-        d.description.push_str(
-            " O que roda direto (leitura, testes, build) roda ISOLADO: só grava no projeto e em um /tmp à parte, não altera o .git e \
-             não vê a pasta pessoal (só as ferramentas de desenvolvimento), outros projetos, o Docker nem a sessão do desktop. Se falhar \
-             por isso, repita com outside_sandbox=true.",
-        );
+        let fechada = isolamento::rede_fechada();
+        let servicos = if fechada { " Servidor que o próprio comando abre em 127.0.0.1 funciona; os desta máquina, só os que a pessoa abriu." } else { "" };
+        d.description.push_str(&format!(
+            " O que roda direto (leitura, testes, build) roda ISOLADO: {}.{servicos} Se falhar por isso, repita o mesmo comando com \
+             outside_sandbox=true.",
+            isolamento::limites(fechada)
+        ));
         d.parameters["properties"]["outside_sandbox"] = json!({
             "type": "boolean",
-            "description": "Pede à pessoa para rodar FORA do isolamento, este comando e as repetições dele na sessão. Só depois de ele falhar por causa do isolamento, com o motivo em why."
+            "description": "Pede à pessoa o que o isolamento fechou a este comando: a porta desta máquina que ele tentou, a rede ou, se não foi isso, rodar fora dele. Só vale depois de ele falhar isolado, com o motivo em why."
         });
     }
     defs
@@ -532,11 +534,11 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     // Nobody sees a command of the automatic list, so it runs isolated. In Full the person has already said yes to everything.
     let sem_cartao = classe == Policy::Auto && nivel::atual() != Some(Nivel::Full);
     let isola = sem_cartao && isolamento::isola(command);
-    // Leaving the isolation asks even where a remembered «Sempre» or the page's Auto would answer: the model asks for it because of
-    // what the project printed.
-    let fora = fora && isola;
-    let policy = if fora { Policy::Always } else { classe };
-    let preview = Preview::Command { command, why, fora };
+    // More than the isolation gives asks even where a remembered «Sempre» or the page's Auto would answer: the model wants it because of
+    // what the project printed. Before the command fails in there, there is nothing to ask for.
+    let abrir = if fora && isola { isolamento::falta(command) } else { None };
+    let policy = if abrir.is_some() { Policy::Always } else { classe };
+    let preview = Preview::Command { command, why, abrir: abrir.as_ref() };
     if !fe.approve(policy, "bash", id, &preview) {
         return "RECUSADO: comando cancelado pelo usuário.".into();
     }
@@ -545,23 +547,31 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     if classe == Policy::Always {
         crate::checkpoint::snapshot(root, &format!("bash destrutivo: {}", cap(command, 60)));
     }
-    if fora {
-        isolamento::liberar(command);
+    if let Some(a) = &abrir {
+        isolamento::abrir(command, a);
     }
-    let mut jaula = match (isola && !fora).then(|| isolamento::jaula(root, roda_codigo_do_projeto(command))) {
-        Some(Err(motivo)) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou.\n{}", isolamento::DICA),
-        jaula => jaula.and_then(Result::ok),
+    let aviso = match isolamento::estado() {
+        Estado::Indisponivel(motivo) => format!("isolamento indisponível: {motivo}. O que roda sem a sua aprovação tem acesso a tudo o que é seu."),
+        Estado::Ativo(Rede::NaoFecha(motivo)) => format!("não consegui isolar a rede: {motivo}. O que roda sem a sua aprovação pode usá-la."),
+        _ => String::new(),
     };
-    if let (true, Estado::Indisponivel(motivo)) = (sem_cartao, isolamento::estado()) {
-        static AVISADO: AtomicBool = AtomicBool::new(false);
-        if !AVISADO.swap(true, Ordering::Relaxed) {
-            fe.warn(&format!("isolamento indisponível: {motivo}. O que roda sem a sua aprovação tem acesso a tudo o que é seu."));
-        }
+    static AVISADO: AtomicBool = AtomicBool::new(false);
+    if sem_cartao && !aviso.is_empty() && !AVISADO.swap(true, Ordering::Relaxed) {
+        fe.warn(&aviso);
     }
-    let saida = executar_bash(root, automatic.as_deref().unwrap_or(command), timeout_bash(), jaula.as_mut());
-    let falhou = !saida.ends_with("[exit 0]");
-    let barrado = jaula.is_some_and(|j| falhou && (saida.contains("\nERRO: timeout de ") || j.pode_ter_barrado(&saida)));
-    if barrado { format!("{saida}\n{}", isolamento::DICA) } else { saida }
+    let linha = automatic.as_deref().unwrap_or(command);
+    if !isola || abrir == Some(Abrir::Tudo) {
+        return executar_bash(root, linha, timeout_bash(), None);
+    }
+    let rodar = |j: &mut Jaula| executar_bash(root, linha, timeout_bash(), Some(j));
+    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command), rodar) {
+        Ok(r) => r,
+        Err(motivo) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou; com outside_sandbox=true, a pessoa decide."),
+    };
+    match jaula.terminou(command, saida.ends_with("[exit 0]"), &saida) {
+        Some(dica) => format!("{saida}\n{dica}"),
+        None => saida,
+    }
 }
 
 /// Of the automatic list, the ones that run whatever the project says, and do not only read. Git is one of them: to see whether a file
@@ -593,14 +603,13 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: 
         Some(j) => j.comando(command),
         None => {
             let mut c = subprocess::da_pessoa("sh");
-            c.arg("-c").arg(command);
+            // `stdin` nulo: o `output()` já garantia isso, e mantê-lo é o que impede um
+            // comando interativo de engolir o protocolo NDJSON do host.
+            c.arg("-c").arg(command).stdin(Stdio::null());
             c
         }
     };
     cmd.current_dir(root)
-        // `stdin` nulo: o `output()` já garantia isso, e mantê-lo é o que impede um
-        // comando interativo de engolir o protocolo NDJSON do host.
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -1535,9 +1544,9 @@ fn preparar_segmento_auto(seg: &str) -> String {
 pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
     let palavras = [GIT_LEITURA, &[cmd], opcoes_git_leitura(cmd), args].concat();
     if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
-        let mut jaula = isolamento::jaula(root, true).map_err(std::io::Error::other)?;
         // The words are all from this file: none of them needs quotes.
-        return jaula.comando(&format!("git {}", palavras.join(" "))).current_dir(root).output();
+        let linha = format!("git {}", palavras.join(" "));
+        return isolamento::isolado(root, &linha, true, |j| j.comando(&linha).current_dir(root).output()).map_err(std::io::Error::other)?.0;
     }
     subprocess::command("git").args(palavras).current_dir(root).output()
 }
@@ -1581,11 +1590,13 @@ fn git_commit(root: &Path, message: &str, add_all: bool, id: &str, fe: &mut dyn 
         return "ERRO: mensagem de commit vazia.".into();
     }
     // `git add` waits for the yes: before 0.18.0 a refused commit left everything staged, and the filters of the project had already run.
-    let muda = if add_all { run_git(root, &["status", "--short"]) } else { run_git(root, &["diff", "--staged", "--stat"]) };
-    if muda.starts_with("ERRO") {
-        return muda;
-    }
-    if muda == "(sem saída)" {
+    let muda = match if add_all { git_leitura(root, "status", &["--short"]) } else { git_leitura(root, "diff", &["--staged", "--stat"]) } {
+        // Not the error output: a filter of the project writes there, and this goes on the card.
+        Ok(o) if o.status.success() => cap(String::from_utf8_lossy(&o.stdout).trim(), MAX_OUTPUT),
+        Ok(o) => return format!("ERRO: {}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => return format!("ERRO: git falhou ({e}). Está num repositório git?"),
+    };
+    if muda.is_empty() {
         return if add_all { "ERRO: nada mudou, não há o que commitar." } else { "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes)." }.into();
     }
     let preview = Preview::Commit { stat: muda.as_str(), message };

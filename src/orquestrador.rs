@@ -25,7 +25,7 @@ use crate::agent;
 use crate::config::Config;
 use crate::frontend::Frontend;
 use crate::gate::{self, Policy, Preview};
-use crate::isolamento;
+use crate::isolamento::{self, Abrir};
 use crate::papel::Papel;
 use crate::plano::{self, Plano, Veredito};
 use crate::project::Project;
@@ -396,7 +396,7 @@ fn tem_script_test(root: &Path, manifesto: &str) -> bool {
 /// uma porta dos fundos pra rodar comando sem o dev ver. O que não passar na
 /// allowlist é pulado com aviso, não executado em silêncio.
 fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String> {
-    for cmd in cmds {
+    'comandos: for cmd in cmds {
         let (_, Some(automatic)) = tools::shell_policy(cmd) else {
             ui.warn(&format!(
                 "verificação '{cmd}' fora da allowlist do bash — pulada (o gate não roda comando \
@@ -405,25 +405,26 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
             continue;
         };
         ui.note(&format!("  $ {cmd}"));
-        // Nobody approves this one either, so it runs isolated; when that may be what made it fail, the person decides.
-        let (mut resultado, barrado) = match isolamento::isola(cmd).then(|| isolamento::jaula(root, true)) {
-            Some(Ok(mut j)) => {
-                let saida = rodar(j.comando(&automatic), root);
-                let barrado = saida.as_ref().is_some_and(|(passou, s)| !passou && j.pode_ter_barrado(s));
-                (saida, barrado)
+        // Nobody approves this one either, so it runs isolated. What that may have stopped is the person's to open, one thing at a time.
+        let resultado = loop {
+            if !isolamento::isola(cmd) {
+                break rodar(sh(&automatic), root);
             }
-            Some(Err(_)) => (None, true),
-            None => (rodar(sh(&automatic), root), false),
-        };
-        if barrado {
-            let pedido = Preview::Command { command: cmd, why: "o isolamento pode ter impedido esta verificação", fora: true };
+            let (resultado, falta) = match isolamento::isolado(root, cmd, true, |j| rodar(j.comando(&automatic), root)) {
+                Ok((r, j)) => {
+                    let dica = r.as_ref().and_then(|(passou, s)| j.terminou(cmd, *passou, s));
+                    (r, dica.and_then(|_| isolamento::falta(cmd)))
+                }
+                Err(_) => (None, Some(Abrir::Tudo)),
+            };
+            let Some(abrir) = falta else { break resultado };
+            let pedido = Preview::Command { command: cmd, why: "o isolamento pode ter impedido esta verificação", abrir: Some(&abrir) };
             if !ui.approve(Policy::Always, "bash", "", &pedido) {
-                ui.warn(&format!("verificação '{cmd}' pulada: isolada ela não passou, e fora do isolamento você não autorizou."));
-                continue;
+                ui.warn(&format!("verificação '{cmd}' pulada: isolada ela não passou, e você não abriu o que ela pediu."));
+                continue 'comandos;
             }
-            isolamento::liberar(cmd);
-            resultado = rodar(sh(&automatic), root);
-        }
+            isolamento::abrir(cmd, &abrir);
+        };
         let Some((passou, s)) = resultado else {
             ui.warn(&format!("não consegui executar '{cmd}' — pulando."));
             continue;

@@ -79,8 +79,10 @@ role profiles; it is available in the terminal, not as an NDJSON slash-command.
 
 Writes display a diff and require approval. Shell commands are classified as automatic,
 confirmation required, or destructive/always confirm. Session approval applies to a
-tool scope. **This is an approval system, not an operating-system sandbox:** an approved
-shell command runs with the account's permissions. One-shot terminal `-p` refuses
+tool scope. **An approved shell command runs with the account's permissions.** On Linux, with
+bubblewrap installed, the automatic ones (tests, builds) run isolated: they do not see your home
+folder and write only in the project
+([details](docs/ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux)). One-shot terminal `-p` refuses
 confirmation gates, while automatic tools still run. `--json -p` can ask its host for
 approval and must not be treated as a read-only mode.
 

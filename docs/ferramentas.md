@@ -155,6 +155,8 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
    "properties":{"command":{"type":"string"},
      "why":{"type":"string","description":"1 linha: por que este comando."}}}}
 ```
+Where commands are isolated (0.18.0, below) the description says so, and there is one more property, `outside_sandbox`.
+
 - **Allowlist (auto)** — a lista viva é a `ALLOWLIST` e suas guardas em `src/tools.rs`; em resumo:
   navegação e leitura (`ls`, `cat`, `pwd`, `echo`, `cd`, `head`, `tail`, `wc`, `file`,
   `stat`, `tree`, `du`, `df`, `realpath`, `readlink`…), busca e filtro (`grep`, `egrep`,
@@ -257,6 +259,35 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
   `[exit N]`. Approved destructive commands take a checkpoint first (§5); other approved
   shell writes do not.
 
+#### Isolation of what runs with no card (0.18.0, Linux)
+
+A command of the allowlist runs whatever the project says (`make test`, `npm run …`), and nobody sees it first. On Linux, with
+[bubblewrap](https://github.com/containers/bubblewrap) installed, it runs isolated (`src/isolamento.rs`, [ADR-007](decisoes.md)):
+
+| | Inside |
+|---|---|
+| Home folder | An empty one that lasts for the command. Of the real one, only development tools and what they fetched before (`.cargo/registry`, `.nvm`, Playwright's browsers, the folders on the `PATH`…), read-only. `.gitconfig` comes in only when it has no password or token in it |
+| Project | Reads all of it. At the top of it, does not write in `.git`, in the files that run code later (`.vscode/`, `.mcp.json`, `.husky/`, the hooks folder…) nor in the ones that instruct an agent (`AGENTS.md`…). When they do not exist, it can make them, except for `.git`, `.vscode`, `.idea`, `.claude`, `.cursor`, `.codex`, `.gemini` and the hooks folder: while it runs, the project shows an empty folder in the place of each of these |
+| `/tmp` | One of the repository's own, kept between commands and shared by its worktrees. It starts empty, so the first run can be slower |
+| Everything else on the disk | Read-only. `/mnt`, `/media` and `/var/tmp` look empty |
+| Docker, D-Bus, `systemd --user`, tmux, the ssh agent | Out of reach |
+| Network | Open, `127.0.0.1` included |
+
+- **An approved command is not isolated,** nor is any of them at the Full level of a host: somebody already said yes.
+- **Leaving it is a question.** When the isolation seems to be what made a command fail, or it hit the time limit, the model is told, and
+  can repeat it with `outside_sandbox: true`. That always asks: no «Sempre» or `t` covers it. The answer is good for that exact line
+  until `anna` exits. With `-p` there is nobody to ask, and it is refused.
+- **Settings**, in `config.toml` and never in the project: `sandbox = "off"` (or `SHVIA_SANDBOX=off`); `sandbox_read` and `sandbox_write`,
+  lists of more folders to read or to write to (`sandbox_read = ["~/code/my-library"]`). A build folder shared in the home, such as
+  Cargo's `target-dir`, needs `sandbox_write`, or each run builds from scratch. It is also a way from one project to another.
+- **Without bubblewrap,** or where the system does not allow it, commands run as before and a warning says so, once. `anna config`
+  shows the state. It costs about 60 ms per command.
+- **What it does not stop:** sending over the network what the command can read, the project's `.env` included; reading what is outside
+  the home folder; leaving code in the project that runs later, when you run the project, or a new `.mcp.json`, `AGENTS.md`, `.husky/` or
+  `packages/a/.vscode/` where there was none; and, on an X11 desktop, reaching the screen and the keyboard. If you replace a protected
+  file while a command runs (an editor that saves with a rename, `git checkout`), the new one is protected from the next command on.
+  macOS and Windows have none of this yet.
+
 #### Stopping the turn (0.14.0)
 
 Ctrl-C in the terminal, or `{"type":"cancel"}` from an NDJSON host, kills a running command
@@ -294,7 +325,8 @@ binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois 
 ```
 Wrappers de `git status --short --branch` / `git diff [--staged]`. Resultado = stdout plus
 stderr, cut at 32 KiB, `(sem saída)` when empty. Git's exit status is not reported, and
-these calls have no timeout.
+these calls have no timeout. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
+that you configured can be a file of the project.
 
 ### `git_commit` · gate: **confirm**
 ```json
@@ -304,15 +336,13 @@ these calls have no timeout.
      "add_all":{"type":"boolean","description":"git add -A antes (default false)."}}}}
 ```
 Mostra o `git diff --staged --stat` (file names and counts, not the patch) + a mensagem,
-confirma, commita. The message is the model's; `anna` suggests none. The repository's Git
+confirma, commita. With `add_all` it shows `git status --short`, new files included, and stages only after
+the yes (0.18.0; before it a refused commit left everything staged). The message is the model's; `anna` suggests none. The repository's Git
 hooks run with no timeout. **`git push` NUNCA é implícito** — só via `bash` explícito (e cai
 no gate destrutivo).
 
-**Current staging caveat:** `add_all=true` runs `git add -A` before the approval
-question; refusing the commit can leave unrelated files staged, including a non-ignored
-file on the secrets denylist. Review this separately from commit approval, and prefer
-explicitly staging intended paths. Still open on 2026-11-05; see the
-[source finding](DOCUMENTATION-REVIEW-20261015.md#status-on-2026-11-05).
+`add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
+list on the card, and prefer staging the paths you want.
 
 ### `todo_write` · gate: auto (0.13.0)
 ```json
@@ -388,5 +418,5 @@ ao modelo client-side do anna — git como storage, zero estado fora do repo.
 ## 6. Fora do v1 (futuro)
 
 `apply_patch` (multi-arquivo), `web_fetch`, `run_tests` estruturado, MCP/
-conectores, sandbox de execução, tools de refactor AST. Entram por ADR quando
+conectores, tools de refactor AST. Entram por ADR quando
 o C1/C2 provarem a base.

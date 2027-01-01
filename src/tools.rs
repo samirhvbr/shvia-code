@@ -13,6 +13,8 @@
 use crate::frontend::Frontend;
 use crate::gate::{Policy, Preview};
 use crate::guard;
+use crate::isolamento::{self, Estado, Jaula};
+use crate::nivel::{self, Nivel};
 use crate::subprocess;
 use crate::types::{ToolCall, ToolDef};
 use globset::Glob;
@@ -22,6 +24,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -61,6 +64,23 @@ fn timeout_bash() -> Option<Duration> {
 
 /// Defs enviadas ao modelo (`tools[]` do protocolo).
 pub fn defs() -> Vec<ToolDef> {
+    let mut defs = todas();
+    // Said only where it is true: without isolation there is nothing to leave.
+    if let Some(d) = defs.iter_mut().find(|d| d.name == "bash" && isolamento::ativo()) {
+        d.description.push_str(
+            " O que roda direto (leitura, testes, build) roda ISOLADO: só grava no projeto e em um /tmp à parte, não altera o .git e \
+             não vê a pasta pessoal (só as ferramentas de desenvolvimento), outros projetos, o Docker nem a sessão do desktop. Se falhar \
+             por isso, repita com outside_sandbox=true.",
+        );
+        d.parameters["properties"]["outside_sandbox"] = json!({
+            "type": "boolean",
+            "description": "Pede à pessoa para rodar FORA do isolamento, este comando e as repetições dele na sessão. Só depois de ele falhar por causa do isolamento, com o motivo em why."
+        });
+    }
+    defs
+}
+
+fn todas() -> Vec<ToolDef> {
     let def = |name: &str, description: &str, props: serde_json::Value, req: serde_json::Value| ToolDef {
         name: name.into(),
         description: description.into(),
@@ -161,7 +181,7 @@ fn todo_write(args: &serde_json::Value) -> String {
 /// comando e a casca externa (ex.: SShvTerm) executa no host dela, com a
 /// política/PTY/auditoria própria — mapeia 1:1 no `propose_command` do SShvTerm.
 pub fn defs_host() -> Vec<ToolDef> {
-    defs().into_iter().filter(|d| d.name == "bash").collect()
+    todas().into_iter().filter(|d| d.name == "bash").collect()
 }
 
 /// Executa um tool call localmente e devolve o `content` da mensagem role=tool.
@@ -180,7 +200,7 @@ pub fn run(call: &ToolCall, root: &Path, fe: &mut dyn Frontend) -> String {
         "glob" => glob_files(root, &s("pattern")),
         "edit_file" => edit_file(root, &s("path"), &s("old_string"), &s("new_string"), b("replace_all"), &call.id, fe),
         "write_file" => write_file(root, &s("path"), &s("content"), &call.id, fe),
-        "bash" => bash(root, &s("command"), &s("why"), &call.id, fe),
+        "bash" => bash(root, &s("command"), &s("why"), b("outside_sandbox"), &call.id, fe),
         "git_status" => run_git(root, &["status", "--short", "--branch"]),
         "git_diff" => {
             let mut args = vec!["diff"];
@@ -504,21 +524,52 @@ fn write_file(root: &Path, path: &str, content: &str, id: &str, fe: &mut dyn Fro
 
 // ── Shell (C2) — classificação + captura ────────────────────────────────────
 
-fn bash(root: &Path, command: &str, why: &str, id: &str, fe: &mut dyn Frontend) -> String {
+fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dyn Frontend) -> String {
     if command.trim().is_empty() {
         return "ERRO: comando vazio.".into();
     }
-    let (policy, automatic) = shell_policy(command);
-    let preview = Preview::Command { command, why };
+    let (classe, automatic) = shell_policy(command);
+    // Nobody sees a command of the automatic list, so it runs isolated. In Full the person has already said yes to everything.
+    let sem_cartao = classe == Policy::Auto && nivel::atual() != Some(Nivel::Full);
+    let isola = sem_cartao && isolamento::isola(command);
+    // Leaving the isolation asks even where a remembered «Sempre» or the page's Auto would answer: the model asks for it because of
+    // what the project printed.
+    let fora = fora && isola;
+    let policy = if fora { Policy::Always } else { classe };
+    let preview = Preview::Command { command, why, fora };
     if !fe.approve(policy, "bash", id, &preview) {
         return "RECUSADO: comando cancelado pelo usuário.".into();
     }
     // Comando destrutivo aprovado: foto antes — /rollback devolve os arquivos
     // RASTREADOS que ele apagar/alterar (o que estiver fora do git, não).
-    if policy == Policy::Always {
+    if classe == Policy::Always {
         crate::checkpoint::snapshot(root, &format!("bash destrutivo: {}", cap(command, 60)));
     }
-    executar_bash(root, automatic.as_deref().unwrap_or(command), timeout_bash())
+    if fora {
+        isolamento::liberar(command);
+    }
+    let mut jaula = match (isola && !fora).then(|| isolamento::jaula(root, roda_codigo_do_projeto(command))) {
+        Some(Err(motivo)) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou.\n{}", isolamento::DICA),
+        jaula => jaula.and_then(Result::ok),
+    };
+    if let (true, Estado::Indisponivel(motivo)) = (sem_cartao, isolamento::estado()) {
+        static AVISADO: AtomicBool = AtomicBool::new(false);
+        if !AVISADO.swap(true, Ordering::Relaxed) {
+            fe.warn(&format!("isolamento indisponível: {motivo}. O que roda sem a sua aprovação tem acesso a tudo o que é seu."));
+        }
+    }
+    let saida = executar_bash(root, automatic.as_deref().unwrap_or(command), timeout_bash(), jaula.as_mut());
+    let falhou = !saida.ends_with("[exit 0]");
+    let barrado = jaula.is_some_and(|j| falhou && (saida.contains("\nERRO: timeout de ") || j.pode_ter_barrado(&saida)));
+    if barrado { format!("{saida}\n{}", isolamento::DICA) } else { saida }
+}
+
+/// Of the automatic list, the ones that run whatever the project says, and do not only read. Git is one of them: to see whether a file
+/// changed it runs the filters that the person configured, and those can be files of the project (`filter.x.clean = ./tools/clean.sh`).
+fn roda_codigo_do_projeto(cmd: &str) -> bool {
+    segmentos_de_comando(cmd).iter().any(|seg| {
+        comando_e_args(seg).is_some_and(|(c, _)| matches!(c.as_str(), "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" | "git"))
+    })
 }
 
 /// Roda o comando com teto de tempo, matando o GRUPO de processos se estourar.
@@ -537,11 +588,16 @@ fn bash(root: &Path, command: &str, why: &str, id: &str, fe: &mut dyn Frontend) 
 /// **bloqueia na escrita** enquanto ninguém lê. Se esperássemos o processo terminar para só
 /// então ler, um comando falante travaria — e o timeout "consertaria" matando um processo
 /// que estava saudável. As duas threas drenam os pipes enquanto o comando corre.
-fn executar_bash(root: &Path, command: &str, teto: Option<Duration>) -> String {
-    let mut cmd = subprocess::command("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(root)
+fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: Option<&mut Jaula>) -> String {
+    let mut cmd = match &mut jaula {
+        Some(j) => j.comando(command),
+        None => {
+            let mut c = subprocess::da_pessoa("sh");
+            c.arg("-c").arg(command);
+            c
+        }
+    };
+    cmd.current_dir(root)
         // `stdin` nulo: o `output()` já garantia isso, e mantê-lo é o que impede um
         // comando interativo de engolir o protocolo NDJSON do host.
         .stdin(Stdio::null())
@@ -570,6 +626,9 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>) -> String {
     let estourou = fim == Fim::Estourou;
 
     let code = filho.wait().ok().and_then(|st| st.code()).unwrap_or(-1);
+    if let Some(j) = jaula {
+        j.encerrar(); // killing the group reaches bubblewrap, and not all that is in there
+    }
     let mut s = saida.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     let err = erro.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     if !err.trim().is_empty() {
@@ -1042,6 +1101,9 @@ const ALLOWLIST: &[&str] = &[
 /// abriu (`package.json`, `Cargo.toml`, `Makefile`). Um prompt injetado não muda esses
 /// arquivos sem passar por `write_file`/`edit_file`, que têm cartão. O contrato pressupõe
 /// que o dev confia nos scripts e nas configurações do projeto que abriu.
+///
+/// Since 0.18.0 that trust has a limit on Linux: they still run with no card, but isolated from the person's files (`isolamento`,
+/// ADR-007). What they run also comes from whoever wrote the project's dependencies.
 fn leitura_condicional(c: &str, argv: &[String]) -> Option<bool> {
     let (cmd, args) = argv.split_first()?;
     match cmd.as_str() {
@@ -1469,10 +1531,15 @@ fn preparar_segmento_auto(seg: &str) -> String {
     format!("git {global} {cmd} {local}{args}")
 }
 
-pub(crate) fn git_leitura(cmd: &str, args: &[&str]) -> std::process::Command {
-    let mut git = subprocess::command("git");
-    git.args(GIT_LEITURA).arg(cmd).args(opcoes_git_leitura(cmd)).args(args);
-    git
+/// `git status` and `git diff`, which nobody approves, isolated like the same command in `bash` (`roda_codigo_do_projeto`).
+pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let palavras = [GIT_LEITURA, &[cmd], opcoes_git_leitura(cmd), args].concat();
+    if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
+        let mut jaula = isolamento::jaula(root, true).map_err(std::io::Error::other)?;
+        // The words are all from this file: none of them needs quotes.
+        return jaula.comando(&format!("git {}", palavras.join(" "))).current_dir(root).output();
+    }
+    subprocess::command("git").args(palavras).current_dir(root).output()
 }
 
 fn cap(s: &str, max: usize) -> String {
@@ -1492,15 +1559,12 @@ fn cap(s: &str, max: usize) -> String {
 // ── Git (C2) ────────────────────────────────────────────────────────────────
 
 fn run_git(root: &Path, args: &[&str]) -> String {
-    let mut git = match args {
-        [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(cmd, rest),
-        _ => {
-            let mut git = subprocess::command("git");
-            git.args(args);
-            git
-        }
+    let saida = match args {
+        [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(root, cmd, rest),
+        // The person approved it, and its hooks run with what they have in their own terminal.
+        _ => subprocess::da_pessoa("git").args(args).current_dir(root).output(),
     };
-    match git.current_dir(root).output() {
+    match saida {
         Ok(o) => {
             let out = String::from_utf8_lossy(&o.stdout);
             let err = String::from_utf8_lossy(&o.stderr);
@@ -1516,19 +1580,20 @@ fn git_commit(root: &Path, message: &str, add_all: bool, id: &str, fe: &mut dyn 
     if message.trim().is_empty() {
         return "ERRO: mensagem de commit vazia.".into();
     }
-    if add_all {
-        let _ = run_git(root, &["add", "-A"]);
+    // `git add` waits for the yes: before 0.18.0 a refused commit left everything staged, and the filters of the project had already run.
+    let muda = if add_all { run_git(root, &["status", "--short"]) } else { run_git(root, &["diff", "--staged", "--stat"]) };
+    if muda.starts_with("ERRO") {
+        return muda;
     }
-    let staged = run_git(root, &["diff", "--staged", "--stat"]);
-    if staged.starts_with("ERRO") {
-        return staged;
+    if muda == "(sem saída)" {
+        return if add_all { "ERRO: nada mudou, não há o que commitar." } else { "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes)." }.into();
     }
-    if staged == "(sem saída)" {
-        return "ERRO: nada staged pra commitar (use add_all=true ou faça git add antes).".into();
-    }
-    let preview = Preview::Commit { stat: staged.as_str(), message };
+    let preview = Preview::Commit { stat: muda.as_str(), message };
     if !fe.approve(Policy::Confirm, "git_commit", id, &preview) {
         return "RECUSADO: commit cancelado pelo usuário.".into();
+    }
+    if add_all {
+        let _ = run_git(root, &["add", "-A"]);
     }
     run_git(root, &["commit", "-m", message])
 }
@@ -1583,7 +1648,7 @@ mod tests {
     #[test]
     fn comando_rapido_passa_inteiro_pelo_teto() {
         let dir = sandbox();
-        let out = executar_bash(&dir, "echo ola", Some(Duration::from_secs(10)));
+        let out = executar_bash(&dir, "echo ola", Some(Duration::from_secs(10)), None);
         assert!(out.contains("ola"), "saída: {out}");
         assert!(out.contains("[exit 0]"), "saída: {out}");
         assert!(!out.contains("timeout"), "saída: {out}");
@@ -1593,7 +1658,7 @@ mod tests {
     fn comando_que_trava_e_morto_no_teto() {
         let dir = sandbox();
         let t0 = Instant::now();
-        let out = executar_bash(&dir, "sleep 30", Some(Duration::from_millis(300)));
+        let out = executar_bash(&dir, "sleep 30", Some(Duration::from_millis(300)), None);
         let gasto = t0.elapsed();
         assert!(out.contains("timeout de 0s") || out.contains("ERRO: timeout"), "saída: {out}");
         // O ponto é ele VOLTAR. Antes deste conserto esta linha nunca retornava.
@@ -1617,7 +1682,7 @@ mod tests {
         // grandchild had written its PID, and the test had nothing to measure.
         let teto = Duration::from_millis(if cfg!(windows) { 3000 } else { 500 });
         let t0 = Instant::now();
-        let out = executar_bash(&dir, &cmd, Some(teto));
+        let out = executar_bash(&dir, &cmd, Some(teto), None);
         assert!(out.contains("ERRO: timeout"), "saída: {out}");
         assert!(t0.elapsed() < teto + Duration::from_secs(5), "não voltou a tempo");
 
@@ -1645,7 +1710,7 @@ mod tests {
         // (64 KB no Linux) bloqueia na escrita e o teto o mataria como se estivesse
         // travado — "consertando" um processo saudável.
         let dir = sandbox();
-        let out = executar_bash(&dir, "yes abcdefgh | head -c 300000", Some(Duration::from_secs(20)));
+        let out = executar_bash(&dir, "yes abcdefgh | head -c 300000", Some(Duration::from_secs(20)), None);
         assert!(!out.contains("ERRO: timeout"), "matou um comando que só era falante");
         assert!(out.contains("[exit 0]"), "saída: {}", &out[..out.len().min(200)]);
         assert!(out.contains("saída cortada"), "o corte em MAX_OUTPUT continua valendo");
@@ -1654,14 +1719,14 @@ mod tests {
     #[test]
     fn teto_zero_desliga_o_corte() {
         let dir = sandbox();
-        let out = executar_bash(&dir, "echo sem-teto", None);
+        let out = executar_bash(&dir, "echo sem-teto", None, None);
         assert!(out.contains("sem-teto") && out.contains("[exit 0]"), "saída: {out}");
     }
 
     #[test]
     fn stderr_e_codigo_de_saida_continuam_chegando() {
         let dir = sandbox();
-        let out = executar_bash(&dir, "echo erro >&2; exit 3", Some(Duration::from_secs(10)));
+        let out = executar_bash(&dir, "echo erro >&2; exit 3", Some(Duration::from_secs(10)), None);
         assert!(out.contains("[stderr]") && out.contains("erro"), "saída: {out}");
         assert!(out.contains("[exit 3]"), "saída: {out}");
     }

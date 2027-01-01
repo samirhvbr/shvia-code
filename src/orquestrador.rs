@@ -24,7 +24,8 @@
 use crate::agent;
 use crate::config::Config;
 use crate::frontend::Frontend;
-use crate::gate;
+use crate::gate::{self, Policy, Preview};
+use crate::isolamento;
 use crate::papel::Papel;
 use crate::plano::{self, Plano, Veredito};
 use crate::project::Project;
@@ -37,6 +38,7 @@ use crate::ui::Ui;
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::path::Path;
+use std::process::Command;
 
 /// Tentativas de conserto por gate. Dois é o suficiente: se o executor não
 /// resolveu em duas, mais uma volta é queima de token com o dev esperando.
@@ -353,7 +355,7 @@ fn entrada_revisor(plano: &Plano, root: &Path) -> String {
 }
 
 fn git(root: &Path, cmd: &str, args: &[&str]) -> String {
-    match tools::git_leitura(cmd, args).current_dir(root).output() {
+    match tools::git_leitura(root, cmd, args) {
         Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout).into_owned();
             if s.trim().is_empty() { "(vazio)".into() } else { s }
@@ -403,21 +405,50 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
             continue;
         };
         ui.note(&format!("  $ {cmd}"));
-        let Ok(o) = subprocess::command("sh").arg("-c").arg(automatic).current_dir(root).output() else {
+        // Nobody approves this one either, so it runs isolated; when that may be what made it fail, the person decides.
+        let (mut resultado, barrado) = match isolamento::isola(cmd).then(|| isolamento::jaula(root, true)) {
+            Some(Ok(mut j)) => {
+                let saida = rodar(j.comando(&automatic), root);
+                let barrado = saida.as_ref().is_some_and(|(passou, s)| !passou && j.pode_ter_barrado(s));
+                (saida, barrado)
+            }
+            Some(Err(_)) => (None, true),
+            None => (rodar(sh(&automatic), root), false),
+        };
+        if barrado {
+            let pedido = Preview::Command { command: cmd, why: "o isolamento pode ter impedido esta verificação", fora: true };
+            if !ui.approve(Policy::Always, "bash", "", &pedido) {
+                ui.warn(&format!("verificação '{cmd}' pulada: isolada ela não passou, e fora do isolamento você não autorizou."));
+                continue;
+            }
+            isolamento::liberar(cmd);
+            resultado = rodar(sh(&automatic), root);
+        }
+        let Some((passou, s)) = resultado else {
             ui.warn(&format!("não consegui executar '{cmd}' — pulando."));
             continue;
         };
-        if o.status.success() {
+        if passou {
             continue;
         }
-        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-        s.push_str(&String::from_utf8_lossy(&o.stderr));
         // Cauda: o erro útil do cargo/npm fica no fim, e o começo é ruído de build.
         let cauda: Vec<&str> = s.lines().rev().take(80).collect();
         let cauda = cauda.into_iter().rev().collect::<Vec<_>>().join("\n");
         return Some(format!("$ {cmd}\n{cauda}"));
     }
     None
+}
+
+fn sh(linha: &str) -> Command {
+    let mut c = subprocess::da_pessoa("sh");
+    c.arg("-c").arg(linha);
+    c
+}
+
+/// Did it pass, and what it printed; `None` when it could not be started.
+fn rodar(mut c: Command, root: &Path) -> Option<(bool, String)> {
+    let o = c.current_dir(root).output().ok()?;
+    Some((o.status.success(), String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned()))
 }
 
 #[cfg(test)]
@@ -454,6 +485,7 @@ mod tests {
             elenco: Default::default(),
             verificacao: None,
             bash_timeout: crate::config::DEFAULT_BASH_TIMEOUT_S,
+            sandbox: Default::default(),
         };
         // Este repo tem Cargo.toml → default de Rust.
         let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));

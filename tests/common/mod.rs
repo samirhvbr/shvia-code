@@ -39,9 +39,14 @@ impl Home {
 
     /// `spawn` with extra environment variables (`SHVIA_MAX_VOLTAS`, …).
     pub fn spawn_env(&self, url: &str, args: &[&str], env: &[(&str, &str)]) -> Child {
+        self.spawn_in(&self.0, url, args, env)
+    }
+
+    /// `spawn_env` with the project in another folder than the home one.
+    pub fn spawn_in(&self, projeto: &std::path::Path, url: &str, args: &[&str], env: &[(&str, &str)]) -> Child {
         Command::new(env!("CARGO_BIN_EXE_anna"))
             .args(args)
-            .current_dir(&self.0)
+            .current_dir(projeto)
             .env_clear()
             .envs(env.iter().copied())
             .env("HOME", &self.0)
@@ -231,7 +236,11 @@ impl Live {
     }
 
     pub fn start_env(home: &Home, url: &str, env: &[(&str, &str)]) -> Self {
-        let mut child = home.spawn_env(url, &["--json"], env);
+        Self::start_in(home, &home.0, url, env)
+    }
+
+    pub fn start_in(home: &Home, projeto: &std::path::Path, url: &str, env: &[(&str, &str)]) -> Self {
+        let mut child = home.spawn_in(projeto, url, &["--json"], env);
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, events) = mpsc::channel();

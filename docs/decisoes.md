@@ -221,3 +221,66 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
   ignores the line), then a Desktop that bundles `anna` 0.17.0. A new engine with an old page asks
   more, it never runs more. The terminal is unchanged. The Workspace relay drops the line today, so a
   Workspace project gets the "no level" behaviour until that relay accepts it.
+
+## ADR-007 — A command that runs with no card runs isolated from the person's files (Linux)
+
+- **Data:** 29/12/2026 · **Status:** Proposto (0.18.0, PR for review)
+- **Context:** `make test`, `npm test|run`, `cargo …`, `phpunit` and `pytest` run with no card, by decision: the person trusts the
+  scripts of the project they opened. What those scripts run also comes from whoever wrote the dependencies. Measured on
+  29/12/2026 with `anna` 0.17.0, a made-up project and a listener on the same machine: with no card, `make test` read a secret outside
+  the project, wrote outside it, planted a git hook and a task of the editor, and sent the secret away.
+- **Decision 1 — what nobody approves runs isolated, and what a person approves runs as approved.** The automatic list keeps running
+  with no card. A card, a remembered «Sempre» and Full are a person's yes, and are not isolated.
+- **Decision 2 — the home folder is hidden, and what builds need is listed.** Not the other way round: the first draft hid 75 known
+  places, and one real home had more than ten others with a key in them, besides the `.env` of every other project. The network is open,
+  so what can be read can be sent. A tool missing from the list fails aloud, and `sandbox_read` or a card solves it; a secret missing
+  from a list leaks in silence.
+- **Decision 3 — the whole `.git` is read-only.** Protecting the hooks and the config is not enough: a `.git/commondir`, or a repository
+  inside the project put in the index, makes the person's next `git status` run code (both measured). For the same reason the
+  `.git` of each submodule is read-only too. Nothing on the automatic list writes there.
+- **Decision 4 — an empty folder holds the place of what is missing, until nothing can use it.** With no `.vscode` in the project, a command
+  would make `.vscode/tasks.json`. What covers that place needs a folder under it, in the real project, and goes away with that folder, for
+  everybody at once. So each `anna` locks the folders that its command needs, and the last one out takes them away, after it killed
+  everything the command left running and saw it end (`src/fim.rs`). The lock is on the folder itself, so that it does not depend on
+  the user nor on `TMPDIR`. The review of 30/12/2026 found that another `anna` that ended first opened the place; measuring it showed that a
+  single one did too: bubblewrap ends before what is inside, and a task of the editor was planted by 33 of 40 commands that the time
+  limit stopped. A hostile command also kept `anna` waiting 40 seconds past the limit. Only folders are held: an empty `.mcp.json` or
+  `AGENTS.md` would be read by whoever opens the project meanwhile.
+- **Decision 5 — leaving asks, once for each line and session.** `outside_sandbox: true` turns the request into `Policy::Always`, so that
+  neither a remembered «Sempre» nor the page's Auto answers it: the model asks because of what the project printed. The yes is good for
+  that exact line until the process exits. A suite that needs Docker would otherwise ask at every run, and a question that always comes
+  is one that nobody reads.
+- **Decision 6 — where there is no isolation, commands run as before, and `anna` says so once.** bubblewrap is not a requirement of the
+  product, and refusing the automatic list without it would send everything to cards. When the isolation exists and fails for one
+  command, that command does not run.
+- **Decision 7 — `anna` never starts a program that the project brings.** It calls `git` before every isolated command and `kill` at the
+  time limit, outside and with nobody asked. With a folder of the project in the PATH, as `PATH_add node_modules/.bin` leaves it, the
+  `git` that one command planted there ran outside on the next one (found in review; here, in 5 of 6 arrangements of root, subfolder and
+  worktree kept inside the repository). So its programs come only from folders outside the repository, and so do the helpers that `git`
+  looks for in the PATH (`src/subprocess.rs`). A command that only reads gets the system's `ls` for the same reason. The code of
+  the project, and what a person approved, get the PATH of the person: that one is their choice.
+- **Decision 8 — git counts as code of the project.** To see whether a file changed it runs the filters that the person configured, and one of
+  them can be a file of the project (`filter.x.clean = ./tools/clean.sh`), which an isolated command can change. So `git_status` and
+  `git_diff` run isolated, like `git status` in `bash`, and `git_commit` stages only after the yes (found in review).
+- **Not covered, and known:**
+  - The network. It is the next stage, and it also closes the abstract sockets: today an X11 desktop answers an isolated command
+    (measured), which can see the screen and type.
+  - What is outside the home folder, and the project's own `.env`.
+  - The project itself stays writable: what a command leaves in it can run when the person runs the project.
+  - A file that runs code later or instructs an agent, where there was none, unless it is in a folder of decision 4: `.mcp.json`, `.envrc`,
+    `AGENTS.md`, `.husky/`. And all of them below the top of the project (`packages/a/.vscode/tasks.json`).
+  - A protected name that is a symbolic link can be swapped for another file.
+  - A protected file that somebody replaces from outside while a command runs: an editor that saves with a rename, `git checkout`. What
+    covered it goes away with the old one, and the command can write to the new one until it ends (measured).
+  - The picture that `anna` takes before a write that the person approved, or a remembered «Sempre» did (`checkpoint.rs`). Its `git add -A` needs to
+    write in `.git`, so it runs outside, with a filter like the one of decision 8 when the person has one.
+  - An `anna` that is killed (`kill -9`) takes its command with it, and does not wait for it. The empty folders stay, and the next one
+    takes them away.
+  - What the page's Auto level approves by its own rules. It reaches `anna` as an approval; telling them apart needs a page change.
+  - macOS and Windows.
+- **Where it comes from:** the use of bubblewrap, and the list of files a command must not write, follow
+  [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (Apache-2.0). It hides only what it is told to, and it can:
+  its network is closed by default.
+- **Consequences:** a host that confines `anna` by itself sets `SHVIA_SANDBOX=off` (the Workspace, before it takes this version). A
+  Desktop package that brings this version should recommend `bubblewrap`. The page can give `outside_sandbox` a text of its own; until
+  then it shows the card of a destructive command, with the reason written on it.

@@ -14,10 +14,13 @@ mod config;
 mod credencial;
 mod diff;
 mod estagnacao;
+#[cfg(target_os = "linux")]
+mod fim;
 mod frontend;
 mod gate;
 mod guard;
 mod interrupcao;
+mod isolamento;
 mod json;
 mod memory;
 mod menu;
@@ -235,6 +238,7 @@ fn main() -> anyhow::Result<()> {
     tools::configurar_timeout_bash(cfg.bash_timeout);
 
     let project = Project::detect();
+    isolamento::iniciar(cfg.sandbox.clone(), &project.root);
     // Memória de longo prazo (ai-memory) — no-op sem AI_MEMORY_URL.
     memory::init(&project.root);
     let rt = tokio::runtime::Runtime::new()?;
@@ -646,6 +650,16 @@ fn print_config(cfg: &Config) {
     println!(
         "chave  : {}",
         if cfg.api_key.is_some() { "definida (env/config)" } else { "AUSENTE — exporte SHVIA_API_KEY" }
+    );
+    isolamento::iniciar(cfg.sandbox.clone(), &Project::detect().root);
+    println!(
+        "isolam.: {}",
+        match isolamento::estado() {
+            isolamento::Estado::Ativo => "ligado — o que roda sem a sua aprovação só grava no projeto e não vê a sua pasta pessoal".to_string(),
+            isolamento::Estado::Desligado => "desligado (`sandbox` no config ou SHVIA_SANDBOX)".to_string(),
+            isolamento::Estado::Indisponivel(motivo) => format!("INDISPONÍVEL — {motivo}"),
+            isolamento::Estado::SemSuporte => "só no Linux, por enquanto".to_string(),
+        }
     );
     println!("config : {}", Config::path().map(|p| p.display().to_string()).unwrap_or_default());
     // A tabela de roteamento do orquestrador é estática justamente pra ser

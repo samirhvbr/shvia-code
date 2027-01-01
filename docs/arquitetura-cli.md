@@ -12,7 +12,9 @@ The Rust executable owns project detection, conversation, the agent loop and its
 `api.rs` sends messages/tool definitions to the ShvIA gateway and consumes SSE. In local
 mode `tools.rs` executes under the user's account; in host mode `runner.rs` delegates
 only shell proposals to an external executor. Provider routing, quota and server policy
-belong to ShvIA Web. This CLI does not implement an OS sandbox or a model catalog browser.
+belong to ShvIA Web. On Linux, the commands that run with no card run isolated from the
+person's files (`isolamento.rs`, 0.18.0); approved commands, and every command on macOS and
+Windows, are not. There is no model catalog browser.
 
 The terminal is a scrolling `rustyline` REPL with crossterm menus, Markdown, diff previews
 and a spinner. A full-screen ratatui UI was considered but is not a dependency or runtime.
@@ -32,6 +34,8 @@ src/
   types.rs       Request, message, tool and event wire types.
   tools.rs       Eleven-tool registry, file/search/edit/shell/Git/task execution and classification.
   guard.rs       Requested-name denylist and canonical project-path helpers.
+  isolamento.rs  Isolation of the commands nobody approved, through bubblewrap on Linux (0.18.0).
+  fim.rs         The end of an isolated command: kills what is left in there, then takes away the empty folders it needed (0.18.0).
   interrupcao.rs Turn stop flag: Ctrl-C handler, NDJSON stdin reader for `cancel` and `credential`, turn guard.
   credencial.rs  The gateway key a host can replace while `anna` runs (0.16.0).
   runner.rs      Local/host runners and the read-only role decorator.
@@ -58,7 +62,7 @@ src/
   telemetry.rs   Token/cost accumulation from gateway usage.
   stats.rs       Pure session aggregation, dates, ranges, models and heatmap data.
   stats_term.rs  Terminal statistics rendering.
-  subprocess.rs  Environment allowlist for local child processes.
+  subprocess.rs  Environment allowlist for local child processes, and where the programs that `anna` starts by itself come from.
   stats_html.rs  Escaped standalone HTML statistics rendering.
 ```
 
@@ -174,7 +178,8 @@ planning pipeline also exist; they must not all remain labeled C5 future work.
 
 **Proposed, not implemented:** `anna models`/`anna infras` and matching slash-commands,
 favorites/catalog browsing, client-side ShvIA skills/RAG integration, MCP tools, structured test
-execution, OS sandboxing, parallel agents and NDJSON planning-pipeline gates. (The gateway
+execution, isolation of approved commands and of the network, isolation on macOS and Windows,
+parallel agents and NDJSON planning-pipeline gates. (The gateway
 already prefixes ai-memory and Code-project skills server-side on some turns; see
 [protocol](protocolo.md) §2. That is ShvIA Web behavior, not a client feature.) The earlier
 catalog proposal used Web endpoints; their current availability/authorization needs

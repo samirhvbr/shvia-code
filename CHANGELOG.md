@@ -3,6 +3,23 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.18.0 - Commands that run with no card run isolated from the person's files (Linux)
+
+- `make test`, `npm run …`, `cargo test` and the rest of the automatic list still run with no card, and now they run inside bubblewrap:
+  the home folder is out of sight, except for development tools; they write only in the project and in a `/tmp` of the repository's own;
+  the project's `.git` and files that run code later are read-only; Docker, D-Bus and tmux are out of reach. Measured on 0.17.0: with no card, a
+  project's `make test` read a secret outside it, wrote outside it, planted a git hook, and sent the secret away.
+- `anna` never starts a program of the project by itself: with `node_modules/.bin` in the PATH, a `git` left there ran outside. An approved
+  command still gets your PATH. `git_status` and `git_diff` run isolated too, because of filters that are files of the project.
+- `git_commit` with `add_all` stages only after your yes, and its card lists what changed, new files included. A refused one left all of it staged.
+- A command that a person approved runs as before. So does everything at the Full level, and everything where there is no bubblewrap
+  (`sudo apt install bubblewrap`), which `anna` says once.
+- When a command fails because of the isolation, the model can ask to repeat it outside (`outside_sandbox`). That is always a question to
+  the person, and the answer is good for that line until `anna` exits. `/plano` asks the same for its verification commands.
+- Settings: `sandbox = "off"` or `SHVIA_SANDBOX=off`; `sandbox_read` and `sandbox_write` list more folders. `anna config` shows the state.
+- The network is still open, and macOS and Windows have no isolation. What else it does not cover is in `docs/ferramentas.md` and ADR-007.
+- For hosts: `preview.outside_sandbox` on that request. A host that confines `anna` by itself should set `SHVIA_SANDBOX=off`.
+
 ## 0.17.1 - Writing a file that runs code later always asks
 
 - `edit_file` and `write_file` now ask every time before writing a file that runs without anybody running the project: a task of

@@ -38,7 +38,7 @@ fn git(root: &Path, envs: &[(&str, String)], args: &[&str]) -> Option<String> {
     for (k, v) in envs {
         c.env(k, v);
     }
-    let out = c.output().ok()?;
+    let out = crate::tools::command_output(&mut c, None).ok()?;
     if !out.status.success() {
         return None;
     }

@@ -3,6 +3,11 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.2 - Bound command output draining and enforce Git deadlines
+
+- Return partial output promptly when a background process holds the pipes open. Stop remains available during the drain.
+- Apply the shell timeout to Git tools and commit previews. Abort the commit if staging fails.
+
 ## 0.19.1 - Enforce Plan and Manual for automatic project commands
 
 - Plan refuses allowlisted shell commands that run project code. Manual and the standalone terminal ask first.

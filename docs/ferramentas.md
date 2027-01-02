@@ -312,24 +312,16 @@ captured output followed by `ERRO: o usuário interrompeu o turno — o comando 
 kept running: it lives in its own process group, so the terminal's SIGINT never reached it,
 and only `anna` died.
 
-#### Teto de tempo (0.11.9, achado F-04)
+#### Command deadlines
 
-Cada `bash` tem **120 s** por padrão. `bash_timeout` no `config.toml`, ou
-`SHVIA_BASH_TIMEOUT`; **`0` desliga**.
+Shell commands and Git tools each get **120 seconds** per invocation by default.
+Set `bash_timeout` in `config.toml` or `SHVIA_BASH_TIMEOUT` to change it. Zero disables the
+execution deadline. Stop remains available even with the deadline disabled.
 
-A doc prometia timeout em dois lugares e o código chamava `output()`, que espera para
-sempre. No REPL o dev vê e faz Ctrl-C; no **host NDJSON** (a casca do SHVIA-DESKTOP) a
-sessão simplesmente emudece, e o único remédio é matar o sidecar — perdendo a sessão.
-Era esse o custo, e não "o comando demora".
-
-Ao estourar, o **grupo de processos inteiro** é morto, não só o `sh -c`: quem trava é
-quase sempre o neto (o `node` do `npm run dev`, o binário do `cargo test`), e matar só o
-pai deixaria o neto segurando o pipe. O modelo recebe a saída capturada seguida de
-`ERRO: timeout de Ns` **com o que fazer** — rodar em background e ler depois, ou aumentar
-o teto —, senão ele repete o mesmo comando e gasta outro teto inteiro.
-
-É número, e não liga/desliga, porque suíte de integração legítima passa de 120 s: um teto
-binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois mundos.
+Both output streams drain concurrently. After the leader exits, the engine allows up
+to 400 ms for the pipes to close, returns the output collected so far under the normal
+32 KiB display limit, and ends remaining processes in the group. A stop interrupts
+the drain. Run persistent development servers separately from these tools.
 
 ### `git_status` · `git_diff` · gate: auto
 ```json
@@ -338,9 +330,8 @@ binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois 
 {"name":"git_diff","description":"git diff das mudanças (staged com staged=true).",
  "parameters":{"type":"object","properties":{"staged":{"type":"boolean"}},"required":[]}}
 ```
-Wrappers de `git status --short --branch` / `git diff [--staged]`. Resultado = stdout plus
-stderr, cut at 32 KiB, `(sem saída)` when empty. Git's exit status is not reported, and
-these calls have no timeout. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
+These wrap `git status --short --branch` and `git diff [--staged]`. Combined output is
+limited to 32 KiB. A nonzero exit reports an error. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
 that you configured can be a file of the project.
 
 ### `git_commit` · gate: **confirm**
@@ -350,11 +341,10 @@ that you configured can be a file of the project.
    "properties":{"message":{"type":"string","description":"Mensagem do commit."},
      "add_all":{"type":"boolean","description":"git add -A antes (default false)."}}}}
 ```
-Mostra o `git diff --staged --stat` (file names and counts, not the patch) + a mensagem,
-confirma, commita. With `add_all` it shows `git status --short`, new files included, and stages only after
-the yes (0.18.0; before it a refused commit left everything staged). The message is the model's; `anna` suggests none. The repository's Git
-hooks run with no timeout. **`git push` NUNCA é implícito** — só via `bash` explícito (e cai
-no gate destrutivo).
+The card shows the message and `git diff --staged --stat`. With `add_all` the preview
+uses `git status --short`, including new files. Staging happens only after approval.
+A failed `git add -A` stops the commit. The preview, staging and commit each use the
+command deadline, including hooks. A push always requires a separate command.
 
 `add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
 list on the card, and prefer staging the paths you want.

@@ -23,9 +23,9 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -629,37 +629,13 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: 
             c
         }
     };
-    cmd.current_dir(root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-
-    let mut filho = match cmd.spawn() {
-        Ok(c) => c,
+    let (out, fim) = match capture(cmd.current_dir(root), teto, jaula) {
+        Ok(result) => result,
         Err(e) => return format!("ERRO: falha ao executar: {e}"),
     };
-
-    let saida = filho.stdout.take().map(ler_em_thread);
-    let erro = filho.stderr.take().map(ler_em_thread);
-
-    // Always polled, even with the ceiling off (`bash_timeout = 0`): a stop of the turn
-    // (Ctrl-C, the host's `cancel`) must also end the command. The child runs in its own
-    // process group, so the terminal's SIGINT never reaches it, and before 0.14.0 it kept
-    // running after `anna` died.
-    let arvore = Arvore::prender(&filho);
-    let fim = esperar_ou_matar(&mut filho, teto, &arvore);
-    let estourou = fim == Fim::Estourou;
-
-    let code = filho.wait().ok().and_then(|st| st.code()).unwrap_or(-1);
-    if let Some(j) = jaula {
-        j.encerrar(); // killing the group reaches bubblewrap, and not all that is in there
-    }
-    let mut s = saida.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
-    let err = erro.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+    let code = out.status.code().unwrap_or(-1);
+    let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr);
     if !err.trim().is_empty() {
         s.push_str("\n[stderr]\n");
         s.push_str(&err);
@@ -670,26 +646,84 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: 
             cap(&s, MAX_OUTPUT)
         );
     }
-    if estourou {
-        // A mensagem é para o MODELO, e por isso diz o que fazer: sem o "rode em
-        // background", ele tenta o mesmo comando de novo e gasta outro teto inteiro.
+    if fim == Fim::Estourou {
         let seg = teto.map(|t| t.as_secs()).unwrap_or(0);
         return format!(
-            "{}\nERRO: timeout de {seg}s — o comando foi encerrado (grupo de processos morto).\n             Se ele é de longa duração (servidor, `tail -f`, watch), rode-o em background e \
-             leia a saída depois, ou aumente `bash_timeout` no config.",
+            "{}\nERRO: timeout de {seg}s — o comando foi encerrado. Ajuste bash_timeout se necessário. / Command timed out. Adjust bash_timeout if needed.",
             cap(&s, MAX_OUTPUT)
         );
     }
     format!("{}\n[exit {code}]", cap(&s, MAX_OUTPUT))
 }
 
-/// Drena um pipe numa thread — ver o porquê no docblock de [`executar_bash`].
-fn ler_em_thread<R: std::io::Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut r, &mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+/// Collect both streams concurrently. A writer outside the group can keep a pipe
+/// open indefinitely. Taking the buffer also tells its reader to stop on the next read.
+struct Pipe {
+    data: Arc<Mutex<Option<Vec<u8>>>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl Pipe {
+    fn drain(mut stream: impl std::io::Read + Send + 'static) -> Self {
+        let data = Arc::new(Mutex::new(Some(Vec::new())));
+        let sink = Arc::clone(&data);
+        let reader = std::thread::spawn(move || {
+            let mut chunk = [0; 16384];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut guard = sink.lock().unwrap();
+                        let Some(bytes) = guard.as_mut() else { break };
+                        bytes.extend_from_slice(&chunk[..n]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        Self { data, reader }
+    }
+
+    fn take(self) -> Vec<u8> {
+        self.data.lock().unwrap().take().unwrap()
+    }
+}
+
+/// The execution deadline covers the leader. After it exits, allow a short
+/// drain even with no deadline, checking for a stop throughout.
+fn capture(cmd: &mut Command, timeout: Option<Duration>, jail: Option<&mut Jaula>) -> std::io::Result<(Output, Fim)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let tree = Arvore::prender(&child);
+    let stdout = Pipe::drain(child.stdout.take().unwrap());
+    let stderr = Pipe::drain(child.stderr.take().unwrap());
+    let mut end = esperar_ou_matar(&mut child, timeout, &tree);
+    let leader_exited = end == Fim::Terminou;
+    let status = child.wait();
+    if let Some(j) = jail {
+        j.encerrar();
+    }
+    let start = Instant::now();
+    while !stdout.reader.is_finished() || !stderr.reader.is_finished() {
+        if crate::interrupcao::pedido() {
+            end = Fim::Interrompido;
+            break;
+        }
+        if start.elapsed() >= Duration::from_millis(400) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A successful leader can leave children behind even if they redirected their pipes.
+    if leader_exited {
+        tree.matar(&mut child);
+    }
+    Ok((Output { status: status?, stdout: stdout.take(), stderr: stderr.take() }, end))
 }
 
 #[derive(PartialEq)]
@@ -703,6 +737,7 @@ enum Fim {
 /// árvore inteira.
 fn esperar_ou_matar(filho: &mut Child, teto: Option<Duration>, arvore: &Arvore) -> Fim {
     let limite = teto.map(|t| Instant::now() + t);
+    let mut poll_ms = 2;
     loop {
         match filho.try_wait() {
             Ok(Some(_)) => return Fim::Terminou,
@@ -717,9 +752,9 @@ fn esperar_ou_matar(filho: &mut Child, teto: Option<Duration>, arvore: &Arvore) 
             arvore.matar(filho);
             return Fim::Interrompido;
         }
-        // 50 ms: o suficiente para não virar espera ocupada e curto o bastante para o
-        // teto valer o que diz. Um comando que termina não espera mais que isso.
-        std::thread::sleep(Duration::from_millis(50));
+        // Short Git queries often finish in a few milliseconds.
+        std::thread::sleep(Duration::from_millis(poll_ms));
+        poll_ms = (poll_ms * 2).min(50);
     }
 }
 
@@ -747,9 +782,8 @@ impl Arvore {
 /// grandchild whose parent already exited has no parent link left to walk, while job
 /// membership is inherited at process creation and survives that.
 ///
-/// No KILL_ON_JOB_CLOSE: a command that ends normally keeps whatever it started in the
-/// background, as before. Only the ceiling terminates the job. A child that spawns before
-/// `AssignProcessToJobObject` runs escapes the job; the window is the time between
+/// The job also ends after a normal exit and a bounded drain. A child spawned before
+/// assignment can escape the job. The window is the time between
 /// `spawn()` returning and the next line, and `taskkill` stays as the fallback.
 #[cfg(windows)]
 struct Arvore(Option<windows_sys::Win32::Foundation::HANDLE>);
@@ -799,11 +833,18 @@ impl Drop for Arvore {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+fn matar_grupo(child: &mut Child) {
+    use rustix::process::{kill_process_group, Pid, Signal};
+    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+    let _ = child.kill();
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn matar_grupo(filho: &mut Child) {
     // `kill -KILL -- -<pgid>` reaches the whole tree. It uses the `kill` binary instead of
     // `libc` so one call does not add a dependency; the house already runs `git` and `sh`
-    // through `Command`, and this path only runs when something already went wrong.
+    // through `Command`.
     //
     // 🔴 The `--` is load-bearing. Without it, procps-ng's `kill` does not read `-<pgid>` as
     // a PID: `kill -KILL -999999` exits 0 without a word, while `kill -KILL -- -999999`
@@ -1566,9 +1607,25 @@ pub(crate) fn git_leitura(root: &Path, cmd: &str, args: &[&str]) -> std::io::Res
     if isolamento::ativo() && nivel::atual() != Some(Nivel::Full) {
         // The words are all from this file: none of them needs quotes.
         let linha = format!("git {}", palavras.join(" "));
-        return isolamento::isolado(root, &linha, true, |j| j.comando(&linha).current_dir(root).output()).map_err(std::io::Error::other)?.0;
+        return isolamento::isolado(root, &linha, true, |j| command_output(j.comando(&linha).current_dir(root), Some(j))).map_err(std::io::Error::other)?.0;
     }
-    subprocess::command("git").args(palavras).current_dir(root).output()
+    command_output(subprocess::command("git").args(palavras).current_dir(root), None)
+}
+
+pub(crate) fn command_output(cmd: &mut Command, jail: Option<&mut Jaula>) -> std::io::Result<Output> {
+    let stopped = || std::io::Error::new(std::io::ErrorKind::Interrupted, "Comando interrompido / Command interrupted");
+    if crate::interrupcao::pedido() {
+        return Err(stopped());
+    }
+    if jail.is_none() {
+        cmd.stdin(Stdio::null());
+    }
+    let (out, end) = capture(cmd, timeout_bash(), jail)?;
+    match end {
+        Fim::Terminou => Ok(out),
+        Fim::Interrompido => Err(stopped()),
+        Fim::Estourou => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Tempo esgotado / Command timeout")),
+    }
 }
 
 fn cap(s: &str, max: usize) -> String {
@@ -1588,10 +1645,14 @@ fn cap(s: &str, max: usize) -> String {
 // ── Git (C2) ────────────────────────────────────────────────────────────────
 
 fn run_git(root: &Path, args: &[&str]) -> String {
+    checked_git(root, args).unwrap_or_else(|error| error)
+}
+
+fn checked_git(root: &Path, args: &[&str]) -> Result<String, String> {
     let saida = match args {
         [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(root, cmd, rest),
         // The person approved it, and its hooks run with what they have in their own terminal.
-        _ => subprocess::da_pessoa("git").args(args).current_dir(root).output(),
+        _ => command_output(subprocess::da_pessoa("git").args(args).current_dir(root), None),
     };
     match saida {
         Ok(o) => {
@@ -1599,9 +1660,10 @@ fn run_git(root: &Path, args: &[&str]) -> String {
             let err = String::from_utf8_lossy(&o.stderr);
             let combined = if err.trim().is_empty() { out.into_owned() } else { format!("{out}{err}") };
             let combined = combined.trim();
-            if combined.is_empty() { "(sem saída)".into() } else { cap(combined, MAX_OUTPUT) }
+            let text = if combined.is_empty() { "(sem saída)".into() } else { cap(combined, MAX_OUTPUT) };
+            if o.status.success() { Ok(text) } else { Err(format!("ERRO: git {} ({}): {text}", args[0], o.status)) }
         }
-        Err(e) => format!("ERRO: git falhou ({e}). Está num repositório git?"),
+        Err(e) => Err(format!("ERRO: git {}: {e}", args[0])),
     }
 }
 
@@ -1624,7 +1686,9 @@ fn git_commit(root: &Path, message: &str, add_all: bool, id: &str, fe: &mut dyn 
         return "RECUSADO: commit cancelado pelo usuário.".into();
     }
     if add_all {
-        let _ = run_git(root, &["add", "-A"]);
+        if let Err(error) = checked_git(root, &["add", "-A"]) {
+            return error;
+        }
     }
     run_git(root, &["commit", "-m", message])
 }
@@ -1733,6 +1797,26 @@ mod tests {
             .status()
             .expect("sh para conferir o neto");
         assert!(!status.success(), "o neto {pid} sobreviveu — o kill não alcançou o grupo");
+    }
+
+    #[test]
+    fn inherited_pipes_do_not_hold_the_turn() {
+        let dir = sandbox();
+        let start = Instant::now();
+        let out = executar_bash(&dir, "echo ok; echo warning >&2; sleep 4 &", None, None);
+        assert!(start.elapsed() < Duration::from_secs(2), "elapsed: {:?}", start.elapsed());
+        assert!(out.contains("ok") && out.contains("warning") && out.ends_with("[exit 0]"), "{out}");
+    }
+
+    #[test]
+    fn capture_keeps_both_large_streams_through_eof() {
+        let dir = sandbox();
+        let mut cmd = subprocess::command("sh");
+        cmd.current_dir(&dir).args(["-c", "yes a | head -c 300000; yes b | head -c 300000 >&2"]);
+        let (out, end) = capture(&mut cmd, Some(Duration::from_secs(20)), None).unwrap();
+        assert!(end == Fim::Terminou && out.status.success());
+        assert_eq!(out.stdout.len(), 300000);
+        assert_eq!(out.stderr.len(), 300000);
     }
 
     #[test]

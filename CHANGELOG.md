@@ -3,6 +3,14 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.9 - Sync protected path checks with nonzero exit handling
+
+- Include the background process fix from the command branch and retain the reviewed path rules.
+
+## 0.19.8 - Keep background services running after a nonzero exit
+
+- Outside isolation, preserve background processes and report them even when the foreground command exits with an error. Stop and timeout still end the group.
+
 ## 0.19.7 - Sync protected path checks with the revised command behavior
 
 - Carry the reviewed protected path rules forward with the updated approval and background process behavior.

@@ -96,6 +96,10 @@ effort = "high"
 | Isolation (Linux) | Nonempty `SHVIA_SANDBOX` → `sandbox` → on; `off` turns it off. More for the isolated commands: `sandbox_read`, `sandbox_write` (folders), `sandbox_ports` (services of this machine, or `"all"`), `sandbox_network = "open"` |
 | Roles and verification | `[elenco.*]` and `verificacao` from the file |
 
+Outside isolation, a successful command can leave a service running in the
+background. Redirect its output to a log to keep later messages. Stop and
+the execution timeout end the process group.
+
 A role profile overrides the global profile. Role effort overrides explicit global
 effort, then the role default applies. `anna config` displays this routing; it does
 not fetch the gateway catalog or prove that a profile is routable.

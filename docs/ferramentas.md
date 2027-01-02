@@ -322,8 +322,13 @@ execution deadline. Stop remains available even with the deadline disabled.
 
 Both output streams drain concurrently. After the leader exits, the engine allows up
 to 400 ms for the pipes to close, returns the output collected so far under the normal
-32 KiB display limit, and ends remaining processes in the group. A stop interrupts
-the drain. Run persistent development servers separately from these tools.
+32 KiB display limit, and reports a background process if one remains. Outside
+isolation, a successful command leaves background services running. Redirect
+their output to a file to keep later logs. Otherwise, the engine drains and
+discards later writes while it is running.
+
+Stop during execution or the drain terminates the process group, as does an
+execution timeout. Isolated commands still clean up their descendants.
 
 ### `git_status` · `git_diff` · gate: auto
 ```json

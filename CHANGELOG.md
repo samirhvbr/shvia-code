@@ -3,6 +3,11 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.6 - Keep background services alive after successful commands
+
+- Outside isolation, return collected output with a background notice and keep the service running, including when output is redirected.
+- Stop and timeout still terminate the process group. A timeout now suggests running long-lived services in the background.
+
 ## 0.19.5 - Sync command deadlines with the revised approval rules
 
 - Carry the updated Git query and standalone terminal behavior into the command deadline branch.

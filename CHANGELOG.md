@@ -3,6 +3,11 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.3 - Align protected path segments and key names with Desktop
+
+- Protect .ssh and .aws at any depth, including the directory itself, and match id_ed25519 key names.
+- Apply the same filename rules to file tools and automatic shell argument checks.
+
 ## 0.19.2 - Bound command output draining and enforce Git deadlines
 
 - Return partial output promptly when a background process holds the pipes open. Stop remains available during the drain.

@@ -183,18 +183,15 @@ Where commands are isolated (0.18.0, below) the description says so, and there i
   Build and test entry points trust project scripts and configuration. Direct overrides
   such as `npm test --script-shell=…`, `cargo test --config …` or `make test --eval=…`
   require confirmation.
-- 🔴 **O nome do comando não basta — o ARGUMENTO também é conferido** (desde a 0.11.8,
-  achado F-02 da revisão de 01/09/2026). Antes, a lista era casada só pelo **prefixo**, e
-  `cat .env` saía em **auto**: a `denylist` que a tool `read_file` respeita era contornável
-  pelo `bash` ao lado dela. Agora o segmento cai para **confirm** quando um argumento:
-  está na denylist de segredos (`.env`, `*.pem`, `id_rsa*`, `credentials`, `/.ssh/`,
-  `/.aws/`, `.git/`); é caminho **absoluto** ou de **home** (`~/…`); tem `..` que **escapa**
-  da raiz; ou traz **expansão de variável** (`$HOME/x`). Aspas não ajudam — a conferência é
-  por token, não pela string crua. **Its limits, measured on 2026-11-05:** the check is
-  lexical — it does not resolve symlinks; it skips every token that starts with `-`, so a
-  path glued to an option (`--from-file=…`) is not checked; `.ssh/` and `.aws/` are matched only after a `/`,
-  and private keys by name only as `id_rsa*`. Automatic `cd` requires one explicit
-  relative path. The path check still allows a symlink to point outside the project.
+- **Arguments are checked too.** The file tools refuse protected paths. A protected
+  argument removes a command from automatic execution and routes it to the existing
+  confirmation policy. Since 0.19.3, `.ssh`, `.aws` and `.git` match entire path
+  components at any depth, including the directory itself. Protected names include
+  `id_rsa*`, `id_ed25519*`, `.env` and `.env.*` except `.env.example`, and files ending
+  in `.pem`, `.key`, `.p8`, `.p12` or `.pfx`. Paths containing `credentials` also match.
+  Absolute paths, home paths, parent traversal outside the project and variable expansion
+  require confirmation. Shell checks are lexical and do not resolve symlinks or inspect
+  paths embedded in option tokens. Automatic `cd` requires one explicit relative path.
 - **Shell escapes and expansions require confirmation.** A backslash outside single quotes sends
   the whole command to **confirm**, including inside double quotes and in `&&` chains.
   Bash dollar-prefixed quotes (`$'...'` and `$"..."`) and arithmetic expansion

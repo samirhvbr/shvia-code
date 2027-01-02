@@ -3,6 +3,10 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.10 - Check command isolation on Ubuntu 24.04
+
+- Build the CLI and report its isolation status on a hosted Ubuntu runner with the distribution package and the existing kernel settings.
+
 ## 0.19.9 - Sync protected path checks with nonzero exit handling
 
 - Include the background process fix from the command branch and retain the reviewed path rules.

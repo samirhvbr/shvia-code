@@ -70,3 +70,34 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check advisories
+
+  ubuntu-isolation:
+    if: ${{ !github.event.act }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ !env.ACT }}
+        with:
+          persist-credentials: false
+
+      - name: Build the CLI
+        if: ${{ !env.ACT }}
+        run: cargo build --locked
+
+      - name: Check isolation with Ubuntu's bubblewrap package
+        if: ${{ !env.ACT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/bin/bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          /usr/bin/bwrap --version
+          printf 'AppArmor enabled: '
+          cat /sys/module/apparmor/parameters/enabled
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          home=$(mktemp -d "$RUNNER_TEMP/anna-home.XXXXXX")
+          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-config"
+          grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-config"

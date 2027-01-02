@@ -530,8 +530,8 @@ fn write_file(root: &Path, path: &str, content: &str, id: &str, fe: &mut dyn Fro
 /// An explicit Plan turn takes precedence even on a host that never sends levels.
 pub(crate) fn automatic_policy(command: &str, level: Option<Nivel>) -> Option<Policy> {
     match level {
-        Some(Nivel::Plan) if roda_codigo_do_projeto(command) => None,
-        Some(Nivel::Manual) if roda_codigo_do_projeto(command) => Some(Policy::Confirm),
+        Some(Nivel::Plan) if roda_codigo_do_projeto(command, ProjectCheck::Approval) => None,
+        Some(Nivel::Manual) if roda_codigo_do_projeto(command, ProjectCheck::Approval) => Some(Policy::Confirm),
         _ => Some(Policy::Auto),
     }
 }
@@ -584,7 +584,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
         return executar_bash(root, linha, timeout_bash(), None);
     }
     let rodar = |j: &mut Jaula| executar_bash(root, linha, timeout_bash(), Some(j));
-    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command), rodar) {
+    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command, ProjectCheck::Isolation), rodar) {
         Ok(r) => r,
         Err(motivo) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou; com outside_sandbox=true, a pessoa decide."),
     };
@@ -594,11 +594,21 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     }
 }
 
-/// Of the automatic list, the ones that run whatever the project says, and do not only read. Git is one of them: to see whether a file
-/// changed it runs the filters that the person configured, and those can be files of the project (`filter.x.clean = ./tools/clean.sh`).
-fn roda_codigo_do_projeto(cmd: &str) -> bool {
+#[derive(Clone, Copy)]
+enum ProjectCheck {
+    Approval,
+    Isolation,
+}
+
+/// Allowlisted Git queries stay automatic, but their filters still need isolation.
+/// Check each segment so a Git read cannot exempt a build in the same chain.
+fn roda_codigo_do_projeto(cmd: &str, check: ProjectCheck) -> bool {
     segmentos_de_comando(cmd).iter().any(|seg| {
-        comando_e_args(seg).is_some_and(|(c, _)| matches!(c.as_str(), "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" | "git"))
+        comando_e_args(seg).is_some_and(|(c, _)| match c.as_str() {
+            "git" => matches!(check, ProjectCheck::Isolation),
+            "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" => true,
+            _ => false,
+        })
     })
 }
 
@@ -649,15 +659,22 @@ fn executar_bash(root: &Path, command: &str, teto: Option<Duration>, mut jaula: 
     if fim == Fim::Estourou {
         let seg = teto.map(|t| t.as_secs()).unwrap_or(0);
         return format!(
-            "{}\nERRO: timeout de {seg}s — o comando foi encerrado. Ajuste bash_timeout se necessário. / Command timed out. Adjust bash_timeout if needed.",
+            "{}\nERRO: timeout de {seg}s — o comando foi encerrado. Para serviços, rode em segundo plano com a saída redirecionada, ou ajuste bash_timeout. / \
+             Run long-lived services in the background with output redirected, or adjust bash_timeout.",
             cap(&s, MAX_OUTPUT)
         );
     }
-    format!("{}\n[exit {code}]", cap(&s, MAX_OUTPUT))
+    let notice = if fim == Fim::Background {
+        "\nHá um processo em segundo plano. / A process is running in the background."
+    } else {
+        ""
+    };
+    format!("{}{notice}\n[exit {code}]", cap(&s, MAX_OUTPUT))
 }
 
 /// Collect both streams concurrently. A writer outside the group can keep a pipe
-/// open indefinitely. Taking the buffer also tells its reader to stop on the next read.
+/// open indefinitely. After the caller takes the buffer, discard later writes
+/// until EOF so a background process can keep writing without a broken pipe.
 struct Pipe {
     data: Arc<Mutex<Option<Vec<u8>>>>,
     reader: std::thread::JoinHandle<()>,
@@ -674,8 +691,9 @@ impl Pipe {
                     Ok(0) => break,
                     Ok(n) => {
                         let mut guard = sink.lock().unwrap();
-                        let Some(bytes) = guard.as_mut() else { break };
-                        bytes.extend_from_slice(&chunk[..n]);
+                        if let Some(bytes) = guard.as_mut() {
+                            bytes.extend_from_slice(&chunk[..n]);
+                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
@@ -704,6 +722,7 @@ fn capture(cmd: &mut Command, timeout: Option<Duration>, jail: Option<&mut Jaula
     let stderr = Pipe::drain(child.stderr.take().unwrap());
     let mut end = esperar_ou_matar(&mut child, timeout, &tree);
     let leader_exited = end == Fim::Terminou;
+    let isolated = jail.is_some();
     let status = child.wait();
     if let Some(j) = jail {
         j.encerrar();
@@ -719,9 +738,14 @@ fn capture(cmd: &mut Command, timeout: Option<Duration>, jail: Option<&mut Jaula
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    // A successful leader can leave children behind even if they redirected their pipes.
+    // Stop and timeout already killed a running leader. A stop during the
+    // drain must also reach descendants of a leader that exited normally.
     if leader_exited {
-        tree.matar(&mut child);
+        if isolated || end == Fim::Interrompido || !status.as_ref().is_ok_and(|s| s.success()) {
+            tree.matar(&mut child);
+        } else if !stdout.reader.is_finished() || !stderr.reader.is_finished() || tree.has_children(&child) {
+            end = Fim::Background;
+        }
     }
     Ok((Output { status: status?, stdout: stdout.take(), stderr: stderr.take() }, end))
 }
@@ -729,6 +753,7 @@ fn capture(cmd: &mut Command, timeout: Option<Duration>, jail: Option<&mut Jaula
 #[derive(PartialEq)]
 enum Fim {
     Terminou,
+    Background,
     Estourou,
     Interrompido,
 }
@@ -767,6 +792,16 @@ struct Arvore;
 
 #[cfg(not(windows))]
 impl Arvore {
+    #[cfg(unix)]
+    fn has_children(&self, child: &Child) -> bool {
+        rustix::process::test_kill_process_group(rustix::process::Pid::from_child(child)).is_ok()
+    }
+
+    #[cfg(not(unix))]
+    fn has_children(&self, _: &Child) -> bool {
+        false
+    }
+
     fn prender(_filho: &Child) -> Self {
         Arvore
     }
@@ -782,7 +817,7 @@ impl Arvore {
 /// grandchild whose parent already exited has no parent link left to walk, while job
 /// membership is inherited at process creation and survives that.
 ///
-/// The job also ends after a normal exit and a bounded drain. A child spawned before
+/// Closing the job handle leaves background services alive. A child spawned before
 /// assignment can escape the job. The window is the time between
 /// `spawn()` returning and the next line, and `taskkill` stays as the fallback.
 #[cfg(windows)]
@@ -806,6 +841,21 @@ impl Arvore {
                 return Arvore(None);
             }
             Arvore(Some(job))
+        }
+    }
+
+    fn has_children(&self, _: &Child) -> bool {
+        use windows_sys::Win32::System::JobObjects::{
+            JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        let Some(job) = self.0 else { return false };
+        let mut info = std::mem::MaybeUninit::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>::uninit();
+        // SAFETY: the job handle stays open for this call. Only read a successful query.
+        unsafe {
+            QueryInformationJobObject(
+                job, JobObjectBasicAccountingInformation, info.as_mut_ptr().cast(),
+                std::mem::size_of_val(&info) as u32, std::ptr::null_mut(),
+            ) != 0 && info.assume_init().ActiveProcesses > 0
         }
     }
 
@@ -1621,7 +1671,7 @@ pub(crate) fn command_output(cmd: &mut Command, jail: Option<&mut Jaula>) -> std
     }
     let (out, end) = capture(cmd, timeout_bash(), jail)?;
     match end {
-        Fim::Terminou => Ok(out),
+        Fim::Terminou | Fim::Background => Ok(out),
         Fim::Interrompido => Err(stopped()),
         Fim::Estourou => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Tempo esgotado / Command timeout")),
     }
@@ -1805,6 +1855,33 @@ mod tests {
         let out = executar_bash(&dir, "echo ok; echo warning >&2; sleep 4 &", None, None);
         assert!(start.elapsed() < Duration::from_secs(2), "elapsed: {:?}", start.elapsed());
         assert!(out.contains("ok") && out.contains("warning") && out.ends_with("[exit 0]"), "{out}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn successful_command_preserves_background_processes() {
+        use rustix::process::{kill_process, test_kill_process, Pid, Signal};
+        let mut outcomes = Vec::new();
+        for redirect in ["", "> server.log 2>&1"] {
+            let dir = sandbox();
+            let cmd = format!("echo ok; sleep 60 {redirect} & echo $! > sleeper.pid");
+            let start = Instant::now();
+            let out = executar_bash(&dir, &cmd, None, None);
+            let elapsed = start.elapsed();
+            let pid = std::fs::read_to_string(dir.join("sleeper.pid")).unwrap();
+            let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            let alive = test_kill_process(pid).is_ok();
+            if alive {
+                let _ = kill_process(pid, Signal::KILL);
+            }
+            outcomes.push((elapsed, alive, out));
+        }
+        eprintln!("background outcomes: {outcomes:?}");
+        for (elapsed, alive, out) in outcomes {
+            assert!(elapsed < Duration::from_secs(2) && alive, "elapsed: {elapsed:?}, alive: {alive}");
+            assert!(out.starts_with("ok") && out.contains("background") && out.ends_with("[exit 0]"), "{out}");
+        }
     }
 
     #[test]

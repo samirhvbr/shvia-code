@@ -147,7 +147,7 @@ fn a_provider_refusal_is_retried_once_with_a_shorter_history() {
 fn cancel_during_pipe_drain_returns_partial_output() {
     let home = Home::new();
     let (url, server) = gateway(vec![tools(vec![tool_call("bg", "bash",
-        json!({"command": "echo first; sleep 4 & echo started > ready"}))])]);
+        json!({"command": "echo first; sleep 4 & echo $! > ready"}))])]);
     let mut live = Live::start(&home, &url);
     live.send(json!({"type": "user", "text": "start"}));
     live.wait_for(|e| e["type"] == "gate_request");
@@ -165,6 +165,15 @@ fn cancel_during_pipe_drain_returns_partial_output() {
     assert!(result["content"].as_str().unwrap().contains("first"));
     assert!(result["content"].as_str().unwrap().contains("interrompeu"));
     live.wait_for(|e| e["type"] == "turn_done");
+    #[cfg(target_os = "linux")]
+    {
+        let pid = std::fs::read_to_string(home.0.join("ready")).unwrap();
+        let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        while rustix::process::test_kill_process(pid).is_ok() {
+            assert!(stop.elapsed() < Duration::from_secs(2), "child survived cancellation");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     live.finish();
     server.join().unwrap();
 }

@@ -150,9 +150,11 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
 
 ### `bash` · command approval
 
-Since 0.19.1 the allowlist is a first filter. Plan refuses allowlisted commands that run
-project code, including Git filters and builds. Manual and the terminal require confirmation.
-This applies to the entire command chain and to local subagents. Simple reads stay automatic.
+The allowlist is a first filter. Plan refuses allowlisted project scripts and
+Manual requests confirmation. Each command in a chain is checked, including in
+local subagents. Simple reads and allowlisted Git queries remain automatic.
+Git filters still run under the existing isolation policy. Without a host level,
+the standalone terminal and `-p` keep the automatic list.
 Other commands still require confirmation and destructive commands always go to the gate.
 
 ```json
@@ -317,8 +319,13 @@ execution deadline. Stop remains available even with the deadline disabled.
 
 Both output streams drain concurrently. After the leader exits, the engine allows up
 to 400 ms for the pipes to close, returns the output collected so far under the normal
-32 KiB display limit, and ends remaining processes in the group. A stop interrupts
-the drain. Run persistent development servers separately from these tools.
+32 KiB display limit, and reports a background process if one remains. Outside
+isolation, a successful command leaves background services running. Redirect
+their output to a file to keep later logs. Otherwise, the engine drains and
+discards later writes while it is running.
+
+Stop during execution or the drain terminates the process group, as does an
+execution timeout. Isolated commands still clean up their descendants.
 
 ### `git_status` · `git_diff` · gate: auto
 ```json

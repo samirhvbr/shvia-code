@@ -3,6 +3,24 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.7 - Sync protected path checks with the revised command behavior
+
+- Carry the reviewed protected path rules forward with the updated approval and background process behavior.
+
+## 0.19.6 - Keep background services alive after successful commands
+
+- Outside isolation, return collected output with a background notice and keep the service running, including when output is redirected.
+- Stop and timeout still terminate the process group. A timeout now suggests running long-lived services in the background.
+
+## 0.19.5 - Sync command deadlines with the revised approval rules
+
+- Carry the updated Git query and standalone terminal behavior into the command deadline branch.
+
+## 0.19.4 - Preserve automatic Git queries and standalone terminal behavior
+
+- Allowlisted Git reads remain automatic in Plan and Manual while retaining isolation. Mixed chains still check each command.
+- Standalone terminal sessions and print mode keep the pre-0.19.1 behavior when no host level is set.
+
 ## 0.19.3 - Align protected path segments and key names with Desktop
 
 - Protect .ssh and .aws at any depth, including the directory itself, and match id_ed25519 key names.

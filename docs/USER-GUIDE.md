@@ -182,18 +182,25 @@ If the probe still fails, check `sysctl kernel.apparmor_restrict_unprivileged_us
 A value of `1` means [Ubuntu restricts user namespaces](https://documentation.ubuntu.com/release-notes/24.04/).
 The original bubblewrap error follows the hint. Other causes are possible.
 
-An administrator can review [the example profile](anna-bwrap) and allow user
+An administrator can review the example profile below and allow user
 namespaces specifically for the distribution binary at `/usr/bin/bwrap`. This
 applies to **every caller of that binary** on this machine. It leaves the global
 restriction in place. If a local profile already covers this binary, consult the
 administrator responsible for it before making changes.
 
-From the root of this source tree, after reviewing the profile, an administrator
-can run the following commands. Stop if the destination already exists.
+The following commands work with a packaged installation. Review the profile
+before running them. Stop if the destination already exists.
 
 ```sh
 test ! -e /etc/apparmor.d/anna-bwrap &&
-  sudo install -m 0644 docs/anna-bwrap /etc/apparmor.d/anna-bwrap &&
+  sudo install -m 0644 /dev/stdin /etc/apparmor.d/anna-bwrap <<'ANNA_BWRAP' &&
+abi <abi/4.0>,
+include <tunables/global>
+
+profile anna-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+ANNA_BWRAP
   sudo apparmor_parser -a /etc/apparmor.d/anna-bwrap
 anna config
 ```

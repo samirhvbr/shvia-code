@@ -601,8 +601,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     }
     let aviso = match isolamento::estado() {
         Estado::Indisponivel(motivo) => format!(
-            "Isolamento indisponível. Comandos automáticos usam suas permissões. / Isolation unavailable. \
-             Automatic commands run with your permissions. {motivo}"
+            "Isolamento indisponível. O que roda sem a sua aprovação tem acesso a tudo o que é seu. {motivo}"
         ),
         Estado::Ativo(Rede::NaoFecha(motivo)) => format!("não consegui isolar a rede: {motivo}. O que roda sem a sua aprovação pode usá-la."),
         _ => String::new(),

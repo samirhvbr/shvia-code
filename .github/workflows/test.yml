@@ -112,7 +112,11 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
           test ! -e /etc/apparmor.d/anna-bwrap
-          sudo install -m 0644 docs/anna-bwrap /etc/apparmor.d/anna-bwrap
+          # Read the profile as data. Never execute Markdown as shell code.
+          profile="$RUNNER_TEMP/anna-bwrap"
+          awk '/^ANNA_BWRAP$/ { exit } copy { print } /<<.ANNA_BWRAP./ { copy=1 }' docs/USER-GUIDE.md > "$profile"
+          test -s "$profile"
+          sudo install -m 0644 /dev/stdin /etc/apparmor.d/anna-bwrap < "$profile"
           sudo apparmor_parser -a /etc/apparmor.d/anna-bwrap
           echo "With the bubblewrap profile"
           env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-after"

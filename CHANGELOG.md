@@ -3,6 +3,10 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.15 - Make Ubuntu isolation guidance usable from packaged installations
+
+- Show a concise Portuguese warning with a public guide link. Include the complete AppArmor profile in the setup command and use that profile in the Ubuntu check.
+
 ## 0.19.14 - Sync Ubuntu isolation checks with graceful command stops
 
 - Carry the updated command lifecycle and checkpoint handling into the Ubuntu isolation checks.

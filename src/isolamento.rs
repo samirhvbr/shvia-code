@@ -386,9 +386,7 @@ mod linux {
             motivo = format!(
                 "O AppArmor restringe namespaces de usuário e pode ter bloqueado o bubblewrap. \
                  No Ubuntu 24.04, peça ao administrador para permitir userns só para /usr/bin/bwrap \
-                 e rode anna config novamente. / AppArmor restricts user namespaces and may have blocked bubblewrap. \
-                 On Ubuntu 24.04, ask an administrator to allow userns for /usr/bin/bwrap only and rerun anna config. \
-                 docs/USER-GUIDE.md#ubuntu-2404 — {motivo}"
+                 e rode anna config novamente. Veja https://github.com/samirhvbr/shvia-code/blob/master/docs/USER-GUIDE.md#ubuntu-2404 — {motivo}"
             );
         }
         Estado::Indisponivel(motivo)

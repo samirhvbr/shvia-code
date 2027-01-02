@@ -129,9 +129,9 @@ At the round ceiling the turn also ends with such a summary (0.15.2+).
 Writes show a numbered diff. Approvals use arrow keys/Enter, numbers, or letter
 shortcuts; Esc and Ctrl-C refuse. Destructive commands default to refusal and cannot
 receive session approval. `t` applies to a tool scope, such as `write_file` or `bash`,
-until the process exits. Since 0.19.1, the terminal asks before running allowlisted
-project code, including builds, tests, Git shell commands and verification steps.
-Noninteractive terminal runs decline these requests. Simple reads such as `ls` stay automatic.
+until the process exits. The standalone terminal and `-p` run allowlisted commands
+automatically, including builds and tests. In Code, Plan refuses project scripts
+and Manual asks first. Allowlisted Git queries and simple reads remain automatic.
 
 **On Linux those automatic commands run isolated from your files** (0.18.0+) **and from the network**
 (0.19.0+): they do not see your home folder, except for development tools, and write only in the

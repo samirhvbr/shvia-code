@@ -52,6 +52,9 @@ fn main() {
         if roda("5") {
             ensaio::automatic_project_commands();
         }
+        if roda("6") {
+            ensaio::standalone_commands();
+        }
         println!("full_confirmation: ok");
     }
     #[cfg(not(unix))]
@@ -397,16 +400,47 @@ mod ensaio {
         legacy.rodar(&steps[0]);
         legacy.fechar("Plan turn without a level", &[("plan-npm", false, 0)]);
 
-        let home = Home::new();
+        let reads = [
+            ("log", "git log"), ("status", "git status"), ("show", "git show"),
+            ("blame", "git blame notes.txt"), ("list", "ls"),
+        ];
+        for level in [Plan, Manual, Edit, Auto, Full] {
+            let cases = reads.map(|(id, cmd)| passo(level, id, Bash(cmd), Rodar));
+            let mut run = Ensaio::abrir(&cases, true);
+            run.rodar_todos(&cases, 0, 0);
+            run.fechar("Queries stay automatic", &reads.map(|(id, _)| (id, false, 1)));
+        }
+        let mixed = [
+            passo(Plan, "plan-chain", Bash("git log && cargo test"), Recusar),
+            passo(Manual, "manual-chain", Bash("git status && npm run x"), Recusar),
+            passo(Edit, "edit-cargo", Bash("cargo test"), Rodar),
+            passo(Edit, "edit-npm", Bash("npm run x"), Rodar),
+        ];
+        let mut run = Ensaio::abrir(&mixed, true);
+        run.rodar_todos(&mixed, 0, 0);
+        run.fechar("Check every command in a chain", &[
+            ("plan-chain", false, 0), ("manual-chain", true, 0), ("edit-cargo", false, 1), ("edit-npm", false, 1),
+        ]);
+    }
+
+    pub fn standalone_commands() {
+        use std::io::Write;
         let bin = Home::new();
         std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.0.join("sh")).unwrap();
-        let (url, server) = gateway(vec![tools(vec![steps[0].acao.chamada("terminal")]), text("Done.")]);
-        let child = home.spawn_env(&url, &["-p", "check"], &[("PATH", bin.0.to_str().unwrap())]);
-        assert!(child.wait_with_output().unwrap().status.success());
-        let requests = server.join().unwrap();
-        let result = requests[1]["messages"].as_array().unwrap().last().unwrap();
-        assert!(result["content"].as_str().unwrap().starts_with("RECUSADO"));
-        assert!(!home.0.join("executor.log").exists());
+        let commands = ["npm run x", "cargo test", "git log", "git status", "ls"];
+        for args in [&["-p", "check"][..], &[]] {
+            let home = Home::new();
+            let calls = commands.iter().enumerate().map(|(i, c)| Acao::Bash(c).chamada(&format!("shell-{i}"))).collect();
+            let (url, server) = gateway(vec![tools(calls), text("Done.")]);
+            let mut child = home.spawn_env(&url, args, &[("PATH", bin.0.to_str().unwrap())]);
+            if args.is_empty() {
+                child.stdin.take().unwrap().write_all(b"check\n/exit\n").unwrap();
+            }
+            crate::common::wait_success(child);
+            server.join().unwrap();
+            let log = std::fs::read_to_string(home.0.join("executor.log")).unwrap_or_default();
+            assert_eq!(log.lines().count(), commands.len(), "{args:?}: {log}");
+        }
     }
 
     pub fn sempre_do_edit_nao_libera_catastrofica_no_full() {

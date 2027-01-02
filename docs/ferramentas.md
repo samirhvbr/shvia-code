@@ -150,9 +150,11 @@ Auto, was enough to plant one. The same limit applies: only the two file tools, 
 
 ### `bash` · command approval
 
-Since 0.19.1 the allowlist is a first filter. Plan refuses allowlisted commands that run
-project code, including Git filters and builds. Manual and the terminal require confirmation.
-This applies to the entire command chain and to local subagents. Simple reads stay automatic.
+The allowlist is a first filter. Plan refuses allowlisted project scripts and
+Manual requests confirmation. Each command in a chain is checked, including in
+local subagents. Simple reads and allowlisted Git queries remain automatic.
+Git filters still run under the existing isolation policy. Without a host level,
+the standalone terminal and `-p` keep the automatic list.
 Other commands still require confirmation and destructive commands always go to the gate.
 
 ```json

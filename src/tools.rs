@@ -530,8 +530,8 @@ fn write_file(root: &Path, path: &str, content: &str, id: &str, fe: &mut dyn Fro
 /// An explicit Plan turn takes precedence even on a host that never sends levels.
 pub(crate) fn automatic_policy(command: &str, level: Option<Nivel>) -> Option<Policy> {
     match level {
-        Some(Nivel::Plan) if roda_codigo_do_projeto(command) => None,
-        Some(Nivel::Manual) if roda_codigo_do_projeto(command) => Some(Policy::Confirm),
+        Some(Nivel::Plan) if roda_codigo_do_projeto(command, ProjectCheck::Approval) => None,
+        Some(Nivel::Manual) if roda_codigo_do_projeto(command, ProjectCheck::Approval) => Some(Policy::Confirm),
         _ => Some(Policy::Auto),
     }
 }
@@ -584,7 +584,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
         return executar_bash(root, linha, timeout_bash(), None);
     }
     let rodar = |j: &mut Jaula| executar_bash(root, linha, timeout_bash(), Some(j));
-    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command), rodar) {
+    let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command, ProjectCheck::Isolation), rodar) {
         Ok(r) => r,
         Err(motivo) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou; com outside_sandbox=true, a pessoa decide."),
     };
@@ -594,11 +594,21 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     }
 }
 
-/// Of the automatic list, the ones that run whatever the project says, and do not only read. Git is one of them: to see whether a file
-/// changed it runs the filters that the person configured, and those can be files of the project (`filter.x.clean = ./tools/clean.sh`).
-fn roda_codigo_do_projeto(cmd: &str) -> bool {
+#[derive(Clone, Copy)]
+enum ProjectCheck {
+    Approval,
+    Isolation,
+}
+
+/// Allowlisted Git queries stay automatic, but their filters still need isolation.
+/// Check each segment so a Git read cannot exempt a build in the same chain.
+fn roda_codigo_do_projeto(cmd: &str, check: ProjectCheck) -> bool {
     segmentos_de_comando(cmd).iter().any(|seg| {
-        comando_e_args(seg).is_some_and(|(c, _)| matches!(c.as_str(), "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" | "git"))
+        comando_e_args(seg).is_some_and(|(c, _)| match c.as_str() {
+            "git" => matches!(check, ProjectCheck::Isolation),
+            "npm" | "cargo" | "make" | "composer" | "phpunit" | "pytest" => true,
+            _ => false,
+        })
     })
 }
 

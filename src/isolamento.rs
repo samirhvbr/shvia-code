@@ -90,6 +90,8 @@ pub enum Abrir {
     Rede,
     /// It runs outside: this line, until `anna` exits.
     Tudo,
+    /// A single approved run may keep a service alive.
+    Servico,
 }
 
 impl Abrir {
@@ -99,6 +101,7 @@ impl Abrir {
             Abrir::Portas(nomes) if nomes.iter().all(|n| duravel(n)) => format!("abrir {}, para os comandos deste projeto", lista_de_portas(nomes)),
             Abrir::Portas(nomes) => format!("abrir {}, até o fim da sessão", lista_de_portas(nomes)),
             Abrir::Rede => "com a rede aberta, até o fim da sessão".into(),
+            Abrir::Servico => "fora do isolamento só desta vez, mantendo o serviço em segundo plano".into(),
             Abrir::Tudo => "fora do isolamento, até o fim da sessão".into(),
         }
     }
@@ -133,6 +136,8 @@ struct Sessao {
     com_rede: BTreeSet<String>,
     /// Services of this machine that are not worth remembering (`duravel`).
     portas: BTreeSet<String>,
+    /// Commands whose background service the engine stopped.
+    stopped_services: BTreeSet<String>,
     /// They failed isolated, and this is what they missed.
     falhou: BTreeMap<String, Abrir>,
 }
@@ -189,10 +194,19 @@ pub fn falta(linha: &str) -> Option<Abrir> {
     sessao().falhou.get(linha).cloned()
 }
 
+pub fn remember_service(line: &str) {
+    sessao().stopped_services.insert(line.into());
+}
+
+pub fn stopped_service(line: &str) -> bool {
+    sessao().stopped_services.contains(line)
+}
+
 /// The person said yes.
 pub fn abrir(linha: &str, o_que: &Abrir) {
     let mut s = sessao();
     match o_que {
+        Abrir::Servico => drop(s.stopped_services.remove(linha)),
         Abrir::Tudo => drop(s.fora.insert(linha.into())),
         Abrir::Rede => drop(s.com_rede.insert(linha.into())),
         Abrir::Portas(nomes) => {
@@ -564,7 +578,7 @@ mod linux {
     ///
     /// The whole `.git`, and not only its hooks and config: a `.git/commondir`, or a repository of the command's own put in the index,
     /// makes the person's next `git status` run its code just the same (measured). Nothing that runs with no card writes there.
-    fn protegidos(raiz: &Path, ganchos: Option<PathBuf>, roda_codigo: bool) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+    fn protegidos(raiz: &Path, ganchos: Option<PathBuf>, roda_codigo: bool) -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), String> {
         let no_topo = std::fs::read_dir(raiz).into_iter().flatten().flatten().filter(|e| {
             let nome = e.file_name().to_string_lossy().into_owned();
             eh_arquivo_de_instrucao(&e.path()) || guard::nome_roda_depois(&if e.path().is_dir() { format!("{nome}/x") } else { nome })
@@ -572,7 +586,7 @@ mod linux {
         let mut nomes: Vec<PathBuf> = no_topo.map(|e| e.path()).chain(PASTAS_QUE_RODAM_DEPOIS.iter().map(|n| raiz.join(n))).collect();
         if roda_codigo {
             nomes.extend(ganchos);
-            nomes.extend(submodulos(raiz));
+            nomes.extend(submodulos(raiz)?);
         }
         let (mut ha, mut faltam) = (BTreeSet::new(), BTreeSet::new());
         for p in nomes {
@@ -586,24 +600,34 @@ mod linux {
         ha.retain(no_projeto);
         // A reading tool makes no folder, and the empty ones would show in what it reads.
         faltam.retain(|p| roda_codigo && no_projeto(p));
-        (ha, faltam)
+        Ok((ha, faltam))
+    }
+
+    fn git_metadata(raiz: &Path, args: &[&str]) -> Result<Option<String>, String> {
+        let mut git = subprocess::command("git");
+        match crate::tools::command_output(git.current_dir(raiz).args(args), None) {
+            Ok(o) if o.status.success() => Ok(Some(String::from_utf8_lossy(&o.stdout).into_owned())),
+            // An interrupted lookup must not silently omit the protected paths.
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => Err(e.to_string()),
+            _ => Ok(None),
+        }
     }
 
     /// The `.git` of each repository inside this one: `git status` goes into them, and runs what their config says (measured). One
     /// that was not fetched has no `.git`, and an empty one there breaks `git status`: its folder is what stays as it is.
-    fn submodulos(raiz: &Path) -> Vec<PathBuf> {
-        let o = subprocess::command("git").current_dir(raiz).args(["ls-files", "--stage", "-z"]).output();
-        let lista = o.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    fn submodulos(raiz: &Path) -> Result<Vec<PathBuf>, String> {
+        let lista = git_metadata(raiz, &["ls-files", "--stage", "-z"])?.unwrap_or_default();
         let pastas = lista.split('\0').filter(|l| l.starts_with("160000 ")).filter_map(|l| Some(raiz.join(l.split_once('\t')?.1)));
-        pastas.map(|p| Some(p.join(".git")).filter(|g| g.exists()).unwrap_or(p)).collect()
+        Ok(pastas.map(|p| Some(p.join(".git")).filter(|g| g.exists()).unwrap_or(p)).collect())
     }
 
-    /// What git says of the project: where it looks for the hooks, `core.hooksPath` included, and the repository's folder.
-    fn do_git(raiz: &Path) -> Option<(PathBuf, PathBuf)> {
-        let o = subprocess::command("git").current_dir(raiz).args(["rev-parse", "--git-path", "hooks", "--git-common-dir"]).output().ok()?;
-        let dito = String::from_utf8(o.stdout).ok().filter(|_| o.status.success())?;
-        let mut linhas = dito.lines().map(|l| raiz.join(l));
-        Some((linhas.next()?, linhas.next()?.canonicalize().ok()?))
+    /// Where Git looks for hooks, including core.hooksPath, and the shared repository directory.
+    fn do_git(raiz: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
+        let paths = git_metadata(raiz, &["rev-parse", "--git-path", "hooks", "--git-common-dir"])?;
+        Ok(paths.and_then(|dito| {
+            let mut linhas = dito.lines().map(|l| raiz.join(l));
+            Some((linhas.next()?, linhas.next()?.canonicalize().ok()?))
+        }))
     }
 
     /// bubblewrap's arguments. They are applied in order: a later mount covers an earlier one.
@@ -636,7 +660,7 @@ mod linux {
             return Err(format!("o projeto ({}) inclui a sua pasta pessoal, ou outra que ele esconde", raiz.display()));
         }
         let programa = subprocess::programa("bwrap").ok_or("o bubblewrap não está instalado (no Debian e no Ubuntu: sudo apt install bubblewrap)")?;
-        let (ganchos, repositorio) = do_git(&raiz).unzip();
+        let (ganchos, repositorio) = do_git(&raiz)?.unzip();
         let mut a = Args::default();
         a.opcao("--new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc --cap-drop ALL");
         if SEM_USERNS_NOVO.load(Ordering::Relaxed) {
@@ -663,7 +687,7 @@ mod linux {
         let abertas: Vec<PathBuf> = [raiz.clone()].into_iter().chain(ajuste.grava.iter().filter_map(|p| p.canonicalize().ok())).collect();
         abertas.iter().for_each(|p| a.em_si("--bind", p));
 
-        let (ha, faltam) = protegidos(&raiz, ganchos, uso == Uso::Codigo);
+        let (ha, faltam) = protegidos(&raiz, ganchos, uso == Uso::Codigo)?;
         // An empty folder that is there may be one that another `anna` is still marking as its own.
         let fim = Fim::preparar(faltam.iter().chain(ha.iter().filter(|p| vazia(p)))).map_err(|e| format!("não consegui proteger o projeto: {e}"))?;
         let (mut ponte, mut canal, mut porteiro) = (None, None, Vec::new());
@@ -722,7 +746,7 @@ mod linux {
     /// Its worktrees share what the person opened, as they share the `/tmp`.
     fn repositorio_de(raiz: &Path) -> PathBuf {
         let raiz = raiz.canonicalize().unwrap_or_else(|_| raiz.into());
-        do_git(&raiz).map_or(raiz, |(_, r)| r)
+        do_git(&raiz).ok().flatten().map_or(raiz, |(_, r)| r)
     }
 
     pub fn portas_abertas(ajuste: &Ajuste, raiz: &Path) -> Portas {

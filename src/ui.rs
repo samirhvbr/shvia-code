@@ -27,6 +27,7 @@ pub struct Ui {
     md: Md,
     /// Escopos liberados por "tudo nesta sessão".
     allowed: HashSet<String>,
+    approved_now: bool,
     /// `anna -p`: nega escrita/bash por padrão (sem quem confirmar).
     non_interactive: bool,
     spinner: Option<Spinner>,
@@ -164,6 +165,7 @@ impl Ui {
                 if self.non_interactive {
                     return false;
                 }
+                self.approved_now = true;
                 self.ask(policy, scope, if let Preview::Command { abrir, .. } = preview { *abrir } else { None })
             }
         }
@@ -174,6 +176,7 @@ impl Ui {
     fn ask(&mut self, policy: Policy, scope: &str, abrir: Option<&Abrir>) -> bool {
         let destructive = policy == Policy::Always;
         let question = match abrir {
+            Some(Abrir::Servico) => "Rodar fora do isolamento só desta vez e manter o serviço em segundo plano?".into(),
             Some(Abrir::Portas(_)) => "Abrir isso para os comandos que rodam sem aprovação?".into(),
             Some(_) => "Rodar assim, agora e sempre que este comando se repetir nesta sessão?".into(),
             None => question_for(scope, destructive),
@@ -293,13 +296,31 @@ impl Frontend for Ui {
 
     fn tool_result(&mut self, call: &ToolCall, out: &str) {
         self.stop_spinner();
-        for (i, l) in view::result_lines(&call.name, out, term::width()).iter().enumerate() {
+        // Short terminal summaries omit later lines. Keep safety notices visible
+        // even for long paths, large shell output and timeout errors.
+        let mut summary = out.to_owned();
+        let mut notices = Vec::new();
+        if matches!(call.name.as_str(), "edit_file" | "write_file" | "bash" | "git_commit" | "git_status" | "git_diff") {
+            for notice in [crate::tools::NO_GIT, crate::tools::NO_CHECKPOINT, crate::tools::FORCED, crate::tools::STOPPED] {
+                if summary.lines().any(|l| l == notice.trim()) {
+                    notices.push(notice.trim());
+                    summary = summary.replace(notice, "");
+                    if let Some(s) = summary.strip_prefix(notice.trim()) {
+                        summary = s.trim_start_matches('\n').into();
+                    }
+                }
+            }
+        }
+        for (i, l) in view::result_lines(&call.name, &summary, term::width()).iter().enumerate() {
             let lead = if i == 0 { "  ⎿  " } else { "     " };
             let text = match l.tone {
                 Tone::Dim => term::gray(&l.text),
                 Tone::Error => term::red(&l.text),
             };
             println!("{}{text}", term::gray(lead));
+        }
+        for notice in notices {
+            self.warn(notice);
         }
         self.gap_before_text = true;
     }
@@ -354,8 +375,13 @@ impl Frontend for Ui {
         gate::confirm(&format!("Teto de {teto} voltas do turno atingido — continuar mais um lote?"))
     }
 
+    fn approved_now(&self) -> bool {
+        self.approved_now
+    }
+
     fn approve(&mut self, policy: Policy, scope: &str, _id: &str, preview: &Preview) -> bool {
         self.stop_spinner();
+        self.approved_now = false;
         let go = self.decide(policy, scope, preview);
         if go && scope == "bash" {
             // O comando pode demorar: quem esperava o modelo agora espera o shell.

@@ -32,6 +32,10 @@ pub trait Frontend {
     /// `id` = o `tool_call.id` (correlaciona a proposta com a decisão e o resultado
     /// no host — mesmo id no `gate_request` e no `tool_result`).
     fn approve(&mut self, policy: Policy, scope: &str, id: &str, preview: &Preview) -> bool;
+    /// True only for a fresh approval of this action, never a remembered grant.
+    fn approved_now(&self) -> bool {
+        false
+    }
     /// Estouro do teto de voltas do turno (SECURITY §2.7): decide se o agente
     /// ganha MAIS UM LOTE de `max_voltas`. Só o terminal interativo pergunta de
     /// verdade; host NDJSON e `-p` devolvem `false` — o turno encerra com a

@@ -92,9 +92,13 @@ effort = "high"
 | Effort | `--effort` → nonempty `SHVIA_EFFORT` → `effort` → gateway default (the active Code project's effort pin, then the server's) |
 | API key | Nonempty `SHVIA_API_KEY` → `api_key` in the configuration file |
 | Round limit | Parseable `SHVIA_MAX_VOLTAS` → `max_voltas` → 100; minimum 1 |
-| Shell timeout | Parseable `SHVIA_BASH_TIMEOUT` → `bash_timeout` → 120 seconds; 0 disables it |
+| Shell and Git tool timeout | Parseable `SHVIA_BASH_TIMEOUT` → `bash_timeout` → 120 seconds; 0 disables it |
 | Isolation (Linux) | Nonempty `SHVIA_SANDBOX` → `sandbox` → on; `off` turns it off. More for the isolated commands: `sandbox_read`, `sandbox_write` (folders), `sandbox_ports` (services of this machine, or `"all"`), `sandbox_network = "open"` |
 | Roles and verification | `[elenco.*]` and `verificacao` from the file |
+
+Outside isolation, a background service keeps running even if the foreground
+command exits with an error. Redirect output to a log to keep later messages.
+Stop and the execution timeout end the process group.
 
 A role profile overrides the global profile. Role effort overrides explicit global
 effort, then the role default applies. `anna config` displays this routing; it does

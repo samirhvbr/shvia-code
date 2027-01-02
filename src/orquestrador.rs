@@ -408,9 +408,9 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
         ui.note(&format!("  $ {cmd}"));
         let resultado = loop {
             if !isolamento::isola(cmd) {
-                break rodar(sh(&automatic), root);
+                break rodar(sh(&automatic), root, None);
             }
-            let (resultado, falta) = match isolamento::isolado(root, cmd, true, |j| rodar(j.comando(&automatic), root)) {
+            let (resultado, falta) = match isolamento::isolado(root, cmd, true, |j| rodar(j.comando(&automatic), root, Some(j))) {
                 Ok((r, j)) => {
                     let dica = r.as_ref().and_then(|(passou, s)| j.terminou(cmd, *passou, s));
                     (r, dica.and_then(|_| isolamento::falta(cmd)))
@@ -447,8 +447,8 @@ fn sh(linha: &str) -> Command {
 }
 
 /// Did it pass, and what it printed; `None` when it could not be started.
-fn rodar(mut c: Command, root: &Path) -> Option<(bool, String)> {
-    let o = c.current_dir(root).output().ok()?;
+fn rodar(mut c: Command, root: &Path, jail: Option<&mut isolamento::Jaula>) -> Option<(bool, String)> {
+    let o = tools::command_output(c.current_dir(root), jail).ok()?;
     Some((o.status.success(), String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned()))
 }
 

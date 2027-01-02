@@ -142,3 +142,91 @@ fn a_provider_refusal_is_retried_once_with_a_shorter_history() {
     assert!(has(retry, "first request") && has(retry, "next"), "the requests that anchor the work stay");
     assert!(retry.iter().any(|m| m["content"].as_str().unwrap().starts_with("[Contexto compactado]")));
 }
+
+#[test]
+fn cancel_during_pipe_drain_returns_partial_output() {
+    let home = Home::new();
+    let (url, server) = gateway(vec![tools(vec![tool_call("bg", "bash",
+        json!({"command": "echo first; sleep 4 & echo $! > ready"}))])]);
+    let mut live = Live::start(&home, &url);
+    live.send(json!({"type": "user", "text": "start"}));
+    live.wait_for(|e| e["type"] == "gate_request");
+    live.send(json!({"decision": "approve"}));
+    let start = Instant::now();
+    while !home.0.join("ready").exists() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(120));
+    let stop = Instant::now();
+    live.send(json!({"type": "cancel"}));
+    let result = live.wait_for(|e| e["type"] == "tool_result");
+    assert!(stop.elapsed() < Duration::from_secs(2), "stop took {:?}", stop.elapsed());
+    assert!(result["content"].as_str().unwrap().contains("first"));
+    assert!(result["content"].as_str().unwrap().contains("interrompeu"));
+    live.wait_for(|e| e["type"] == "turn_done");
+    #[cfg(target_os = "linux")]
+    {
+        let pid = std::fs::read_to_string(home.0.join("ready")).unwrap();
+        let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        while rustix::process::test_kill_process(pid).is_ok() {
+            assert!(stop.elapsed() < Duration::from_secs(2), "child survived cancellation");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    live.finish();
+    server.join().unwrap();
+}
+
+fn git_fixture(script: &str, tool: &str, decision: &str) -> (Home, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let bin = Home::new();
+    let git = bin.0.join("git");
+    std::fs::write(&git, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.0.display());
+    let (url, server) = gateway(vec![
+        tools(vec![tool_call("git", tool, json!({"message": "fixture", "add_all": true}))]), text("ok")
+    ]);
+    let mut live = Live::start_env(&home, &url, &[("PATH", &path), ("SHVIA_BASH_TIMEOUT", "1"), ("SHVIA_SANDBOX", "off")]);
+    live.send(json!({"type": "user", "text": "check"}));
+    if tool == "git_commit" {
+        live.wait_for(|e| e["type"] == "gate_request");
+        assert!(!home.0.join("added").exists());
+        live.send(json!({"decision": decision}));
+    }
+    let result = live.wait_for(|e| e["type"] == "tool_result");
+    live.wait_for(|e| e["type"] == "turn_done");
+    live.finish();
+    server.join().unwrap();
+    (home, result["content"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn git_add_must_succeed_before_commit() {
+    let script = r#"case "$1" in
+        add) touch added; echo failed >&2; exit 2 ;;
+        commit) touch committed ;;
+        *) echo changed ;;
+    esac"#;
+    let (home, _) = git_fixture(script, "git_commit", "reject");
+    assert!(!home.0.join("added").exists());
+    let (home, output) = git_fixture(script, "git_commit", "approve");
+    assert!(home.0.join("added").exists());
+    assert!(!home.0.join("committed").exists(), "commit ran after failed staging");
+    assert!(output.starts_with("ERRO") && output.contains("failed"), "{output}");
+}
+
+#[test]
+fn commit_hooks_outlast_the_read_deadline() {
+    let script = r#"case "$1" in
+        add) exit 0 ;;
+        commit) sleep 2; echo committed ;;
+        *) echo changed ;;
+    esac"#;
+    let (_, output) = git_fixture("sleep 4", "git_status", "approve");
+    assert!(output.contains("timeout"), "{output}");
+    let (_, output) = git_fixture(script, "git_commit", "approve");
+    assert_eq!(output, "committed");
+}

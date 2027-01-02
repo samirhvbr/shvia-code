@@ -3,10 +3,36 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.16 - Request one-time approval to keep a background service running
+
+- Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
+
+## 0.19.12 - Allow Git cleanup on stop and preserve undo checkpoints
+
+- Give Git time to release locks, report forced stops and missing checkpoints, and recheck cancellation before changes. Allow ten minutes for commit hooks. Keep background services only for fresh approvals and Full outside isolation.
+
+## 0.19.8 - Keep background services running after a nonzero exit
+
+- Outside isolation, preserve background processes and report them even when the foreground command exits with an error. Stop and timeout still end the group.
+
+## 0.19.6 - Keep background services alive after successful commands
+
+- Outside isolation, return collected output with a background notice and keep the service running, including when output is redirected.
+- Stop and timeout still terminate the process group. A timeout now suggests running long-lived services in the background.
+
+## 0.19.5 - Sync command deadlines with the revised approval rules
+
+- Carry the updated Git query and standalone terminal behavior into the command deadline branch.
+
 ## 0.19.4 - Preserve automatic Git queries and standalone terminal behavior
 
 - Allowlisted Git reads remain automatic in Plan and Manual while retaining isolation. Mixed chains still check each command.
 - Standalone terminal sessions and print mode keep the pre-0.19.1 behavior when no host level is set.
+
+## 0.19.2 - Bound command output draining and enforce Git deadlines
+
+- Return partial output promptly when a background process holds the pipes open. Stop remains available during the drain.
+- Apply the shell timeout to Git tools and commit previews. Abort the commit if staging fails.
 
 ## 0.19.1 - Enforce Plan and Manual for automatic project commands
 

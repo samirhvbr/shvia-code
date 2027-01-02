@@ -4,7 +4,7 @@ name = "anna"
 # deste repo — o comentário antigo dizia "o build-local.sh checa" e isso era falso
 # (medido em 20/08: aquele script só olha o version.md do próprio desktop), que é
 # como o bump da 0.11.2 saiu pela metade sem nada acusar.
-version = "0.19.4"
+version = "0.19.16"
 edition = "2021"
 description = "Anna — CLI agêntico de código da Blue3, sobre o gateway do ShvIA (SHVIA-CODE)"
 authors = ["Samir Hanna Verza <samirhv@me.com>"]
@@ -45,6 +45,10 @@ unicode-width = "0.1"       # largura VISÍVEL de uma string (caixas, tabelas, f
 # the counters of its network, handed to the `anna` outside (src/rede.rs). Already in the dependency tree through crossterm.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "stdio"] }
+
+# Detect live process groups even when their output has been redirected.
+[target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 # Windows-only: the Job Object that lets the bash time ceiling kill a whole process tree
 # (src/tools.rs, `Arvore`). Already in the dependency tree through tokio/mio; 0.59 is the

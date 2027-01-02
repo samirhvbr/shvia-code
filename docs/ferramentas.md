@@ -163,7 +163,10 @@ Other commands still require confirmation and destructive commands always go to 
    "properties":{"command":{"type":"string"},
      "why":{"type":"string","description":"1 linha: por que este comando."}}}}
 ```
-Where commands are isolated (0.18.0, below) the description says so, and there is one more property, `outside_sandbox`.
+The description indicates whether isolation is active. If Anna closed a background
+service, repeat the exact command with `outside_sandbox: true` and explain why
+in `why`. This requests a fresh approval for that run only, including in Auto
+and Edit. Denying it does not run the command. Full needs no extra approval.
 
 - **Allowlist (auto)** — a lista viva é a `ALLOWLIST` e suas guardas em `src/tools.rs`; em resumo:
   navegação e leitura (`ls`, `cat`, `pwd`, `echo`, `cd`, `head`, `tail`, `wc`, `file`,
@@ -307,31 +310,28 @@ Allowlisted commands can execute project code (`make test`, `npm run …`). Manu
 
 #### Stopping the turn (0.14.0)
 
-Ctrl-C in the terminal, or `{"type":"cancel"}` from an NDJSON host, kills a running command
-with its whole process group, even with `bash_timeout = 0`, and the model receives the
-captured output followed by `ERRO: o usuário interrompeu o turno — o comando foi encerrado
-(grupo de processos morto).` Before 0.14.0 the child
-kept running: it lives in its own process group, so the terminal's SIGINT never reached it,
-and only `anna` died.
+Ctrl-C in the terminal or `{"type":"cancel"}` from an NDJSON host stops the current
+turn even when deadlines are disabled. The response includes the output captured so far.
+On Unix, Stop and timeouts send SIGTERM to the process group and allow up to two
+seconds for cleanup before SIGKILL. This lets Git release its own locks. Windows
+uses job termination. After forced termination, check for other Git activity before
+investigating an index lock. Anna never removes the repository's lock.
 
-#### Teto de tempo (0.11.9, achado F-04)
+#### Command deadlines
 
-Cada `bash` tem **120 s** por padrão. `bash_timeout` no `config.toml`, ou
-`SHVIA_BASH_TIMEOUT`; **`0` desliga**.
+Shell commands, Git reads and staging get **120 seconds** per invocation by default.
+Set `bash_timeout` in `config.toml` or `SHVIA_BASH_TIMEOUT` to change it. Zero disables
+that deadline. The commit step of `git_commit` uses the longer of ten minutes and the configured deadline. Zero disables both.
 
-A doc prometia timeout em dois lugares e o código chamava `output()`, que espera para
-sempre. No REPL o dev vê e faz Ctrl-C; no **host NDJSON** (a casca do SHVIA-DESKTOP) a
-sessão simplesmente emudece, e o único remédio é matar o sidecar — perdendo a sessão.
-Era esse o custo, e não "o comando demora".
+Both output streams drain concurrently. After the leader exits, the engine allows up
+to 400 ms for the pipes to close and keeps the foreground exit code. Outside isolation,
+only Full or a fresh approval allows a background service to outlive a zero or nonzero
+exit. Automatic commands and remembered approvals end with their group. Isolated
+commands end with their jail. Redirect output to a file to retain later logs.
 
-Ao estourar, o **grupo de processos inteiro** é morto, não só o `sh -c`: quem trava é
-quase sempre o neto (o `node` do `npm run dev`, o binário do `cargo test`), e matar só o
-pai deixaria o neto segurando o pipe. O modelo recebe a saída capturada seguida de
-`ERRO: timeout de Ns` **com o que fazer** — rodar em background e ler depois, ou aumentar
-o teto —, senão ele repete o mesmo comando e gasta outro teto inteiro.
-
-É número, e não liga/desliga, porque suíte de integração legítima passa de 120 s: um teto
-binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois mundos.
+A process that starts a separate session with `setsid` leaves the original process
+group. Group termination alone cannot stop it. Outside isolation, check such
+services separately.
 
 ### `git_status` · `git_diff` · gate: auto
 ```json
@@ -340,9 +340,8 @@ binário empurraria quem tem suíte lenta a desligá-lo, que é o pior dos dois 
 {"name":"git_diff","description":"git diff das mudanças (staged com staged=true).",
  "parameters":{"type":"object","properties":{"staged":{"type":"boolean"}},"required":[]}}
 ```
-Wrappers de `git status --short --branch` / `git diff [--staged]`. Resultado = stdout plus
-stderr, cut at 32 KiB, `(sem saída)` when empty. Git's exit status is not reported, and
-these calls have no timeout. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
+These wrap `git status --short --branch` and `git diff [--staged]`. Combined output is
+limited to 32 KiB. A nonzero exit reports an error. On Linux they run isolated (0.18.0), like `git status` in `bash`: a filter
 that you configured can be a file of the project.
 
 ### `git_commit` · gate: **confirm**
@@ -352,11 +351,10 @@ that you configured can be a file of the project.
    "properties":{"message":{"type":"string","description":"Mensagem do commit."},
      "add_all":{"type":"boolean","description":"git add -A antes (default false)."}}}}
 ```
-Mostra o `git diff --staged --stat` (file names and counts, not the patch) + a mensagem,
-confirma, commita. With `add_all` it shows `git status --short`, new files included, and stages only after
-the yes (0.18.0; before it a refused commit left everything staged). The message is the model's; `anna` suggests none. The repository's Git
-hooks run with no timeout. **`git push` NUNCA é implícito** — só via `bash` explícito (e cai
-no gate destrutivo).
+The card shows the message and `git diff --staged --stat`. With `add_all` the preview
+uses `git status --short`, including new files. Staging happens only after approval.
+A failed `git add -A` stops the commit. The preview and staging use the command
+deadline. The commit and its hooks share the longer deadline described above. A push always requires a separate command.
 
 `add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
 list on the card, and prefer staging the paths you want.
@@ -417,7 +415,9 @@ Before approved `edit_file`/`write_file` calls and classified destructive shell
 commands, the engine attempts a snapshot using a temporary Git index and a commit at
 `refs/anna/checkpoint`, outside the current branch. Snapshot creation leaves the real
 index and working tree unchanged. A 30-second debounce groups bursts of operations.
-Failures are silent and do not stop a write; this is best effort, not a transaction.
+Anna clears its private temporary index and lock before and after staging. A failed
+snapshot adds a warning to the action result. A stop during the snapshot cancels
+the pending change, even if the person already approved it. Outside a Git repository, Anna warns only once per session.
 
 Restaurar é ação do **dev** no REPL (nunca uma tool do modelo):
 

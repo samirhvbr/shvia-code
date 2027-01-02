@@ -741,7 +741,7 @@ fn capture(cmd: &mut Command, timeout: Option<Duration>, jail: Option<&mut Jaula
     // Stop and timeout already killed a running leader. A stop during the
     // drain must also reach descendants of a leader that exited normally.
     if leader_exited {
-        if isolated || end == Fim::Interrompido || !status.as_ref().is_ok_and(|s| s.success()) {
+        if isolated || end == Fim::Interrompido {
             tree.matar(&mut child);
         } else if !stdout.reader.is_finished() || !stderr.reader.is_finished() || tree.has_children(&child) {
             end = Fim::Background;
@@ -1861,11 +1861,22 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn successful_command_preserves_background_processes() {
+        check_background_processes(0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nonzero_exit_preserves_background_processes() {
+        check_background_processes(1);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_background_processes(code: i32) {
         use rustix::process::{kill_process, test_kill_process, Pid, Signal};
         let mut outcomes = Vec::new();
         for redirect in ["", "> server.log 2>&1"] {
             let dir = sandbox();
-            let cmd = format!("echo ok; sleep 60 {redirect} & echo $! > sleeper.pid");
+            let cmd = format!("echo ok; sleep 60 {redirect} & echo $! > sleeper.pid; exit {code}");
             let start = Instant::now();
             let out = executar_bash(&dir, &cmd, None, None);
             let elapsed = start.elapsed();
@@ -1878,10 +1889,10 @@ mod tests {
             }
             outcomes.push((elapsed, alive, out));
         }
-        eprintln!("background outcomes: {outcomes:?}");
+        eprintln!("background outcomes for exit {code}: {outcomes:?}");
         for (elapsed, alive, out) in outcomes {
             assert!(elapsed < Duration::from_secs(2) && alive, "elapsed: {elapsed:?}, alive: {alive}");
-            assert!(out.starts_with("ok") && out.contains("background") && out.ends_with("[exit 0]"), "{out}");
+            assert!(out.starts_with("ok") && out.contains("background") && out.ends_with(&format!("[exit {code}]")), "{out}");
         }
     }
 

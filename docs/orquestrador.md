@@ -85,9 +85,9 @@ melhor"`) faz o loop nunca terminar.
 fatia do que o executor erra. Rodar um modelo num diff que nem compila é pagar
 pra ouvir o que o compilador já disse melhor.
 
-O gate só executa comando que o `bash` já auto-aprovaria (`Policy::Auto`,
-[`tools.rs`](../src/tools.rs)) — o gate **não é porta dos fundos** pra rodar
-comando sem o dev ver. O que não passa na allowlist é pulado com aviso.
+Verification skips commands outside the shell allowlist. Since 0.19.1, it also asks
+before running project code, using the same approval policy as the terminal executor.
+Declining skips the check with a warning.
 
 On Linux these commands run isolated, like any other that runs with no card (0.18.0,
 [ADR-007](decisoes.md)). When the isolation may be what made one fail, the terminal asks for what was

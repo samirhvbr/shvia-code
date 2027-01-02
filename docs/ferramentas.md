@@ -148,9 +148,15 @@ files and the secrets denylist compare a name the way case-insensitive disks do 
 opens `.mcp.json`, and on Windows so does `.mcp.json.` with a dot at the end. Until 0.17.0 one `t`, or the ShvIA page's
 Auto, was enough to plant one. The same limit applies: only the two file tools, not a shell command.
 
-### `bash` · gate: **auto p/ allowlist · confirm p/ resto · always p/ destrutivo**
+### `bash` · command approval
+
+Since 0.19.1 the allowlist is a first filter. Plan refuses allowlisted commands that run
+project code, including Git filters and builds. Manual and the terminal require confirmation.
+This applies to the entire command chain and to local subagents. Simple reads stay automatic.
+Other commands still require confirmation and destructive commands always go to the gate.
+
 ```json
-{"name":"bash","description":"Roda um comando no diretório do projeto (allowlist roda direto; destrutivo confirma sempre).",
+{"name":"bash","description":"Roda um comando no projeto conforme o nível de aprovação. / Runs a project command according to the approval level.",
  "parameters":{"type":"object","required":["command"],
    "properties":{"command":{"type":"string"},
      "why":{"type":"string","description":"1 linha: por que este comando."}}}}
@@ -261,7 +267,7 @@ Where commands are isolated (0.18.0, below) the description says so, and there i
 
 #### Isolation of what runs with no card (0.18.0, Linux)
 
-A command of the allowlist runs whatever the project says (`make test`, `npm run …`), and nobody sees it first. On Linux, with
+Allowlisted commands can execute project code (`make test`, `npm run …`). Manual approval preserves isolation. On Linux, with
 [bubblewrap](https://github.com/containers/bubblewrap) installed, it runs isolated (`src/isolamento.rs`, [ADR-007](decisoes.md)):
 
 | | Inside |

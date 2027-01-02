@@ -113,7 +113,7 @@ fn todas() -> Vec<ToolDef> {
             }), json!(["path","old_string","new_string"])),
         def("write_file", "Cria ou sobrescreve um arquivo (mostra diff, pede confirmação).",
             json!({"path": {"type":"string"}, "content": {"type":"string"}}), json!(["path","content"])),
-        def("bash", "Roda um comando no diretório do projeto (allowlist roda direto; destrutivo confirma sempre).",
+        def("bash", "Roda um comando no projeto conforme o nível de aprovação. / Runs a project command according to the approval level.",
             json!({
                 "command": {"type":"string"},
                 "why": {"type":"string","description":"1 linha: por que este comando."}
@@ -526,18 +526,38 @@ fn write_file(root: &Path, path: &str, content: &str, id: &str, fe: &mut dyn Fro
 
 // ── Shell (C2) — classificação + captura ────────────────────────────────────
 
+/// Apply the level only to commands already on the automatic list.
+/// An explicit Plan turn takes precedence even on a host that never sends levels.
+pub(crate) fn automatic_policy(command: &str, level: Option<Nivel>) -> Option<Policy> {
+    match level {
+        Some(Nivel::Plan) if roda_codigo_do_projeto(command) => None,
+        Some(Nivel::Manual) if roda_codigo_do_projeto(command) => Some(Policy::Confirm),
+        _ => Some(Policy::Auto),
+    }
+}
+
 fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dyn Frontend) -> String {
     if command.trim().is_empty() {
         return "ERRO: comando vazio.".into();
     }
     let (classe, automatic) = shell_policy(command);
-    // Nobody sees a command of the automatic list, so it runs isolated. In Full the person has already said yes to everything.
-    let sem_cartao = classe == Policy::Auto && nivel::atual() != Some(Nivel::Full);
-    let isola = sem_cartao && isolamento::isola(command);
+    let level = fe.command_level();
+    let mut policy = classe;
+    if classe == Policy::Auto {
+        let Some(allowed) = automatic_policy(command, level) else {
+            return "RECUSADO: o modo Plano não executa código do projeto. / Plan mode cannot run project code.".into();
+        };
+        policy = allowed;
+    }
+    // Keep the same isolation even when Manual requires a card.
+    let sandboxed_class = classe == Policy::Auto && level != Some(Nivel::Full);
+    let isola = sandboxed_class && isolamento::isola(command);
     // More than the isolation gives asks even where a remembered «Sempre» or the page's Auto would answer: the model wants it because of
     // what the project printed. Before the command fails in there, there is nothing to ask for.
     let abrir = if fora && isola { isolamento::falta(command) } else { None };
-    let policy = if abrir.is_some() { Policy::Always } else { classe };
+    if abrir.is_some() {
+        policy = Policy::Always;
+    }
     let preview = Preview::Command { command, why, abrir: abrir.as_ref() };
     if !fe.approve(policy, "bash", id, &preview) {
         return "RECUSADO: comando cancelado pelo usuário.".into();
@@ -556,7 +576,7 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
         _ => String::new(),
     };
     static AVISADO: AtomicBool = AtomicBool::new(false);
-    if sem_cartao && !aviso.is_empty() && !AVISADO.swap(true, Ordering::Relaxed) {
+    if sandboxed_class && !aviso.is_empty() && !AVISADO.swap(true, Ordering::Relaxed) {
         fe.warn(&aviso);
     }
     let linha = automatic.as_deref().unwrap_or(command);

@@ -3,6 +3,11 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.1 - Enforce Plan and Manual for automatic project commands
+
+- Plan refuses allowlisted shell commands that run project code. Manual and the standalone terminal ask first.
+- Simple reads stay automatic. Auto, Full, and Edit keep their existing behavior.
+
 ## 0.19.0 - Commands that run with no card have a network of their own (Linux)
 
 - What runs isolated since 0.18.0 could still send what it read, the project's `.env` included, and reach every program that listens on

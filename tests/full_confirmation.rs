@@ -49,6 +49,9 @@ fn main() {
         if roda("4") {
             ensaio::sem_nivel_informado_todo_pedido_vai_ao_host();
         }
+        if roda("5") {
+            ensaio::automatic_project_commands();
+        }
         println!("full_confirmation: ok");
     }
     #[cfg(not(unix))]
@@ -255,10 +258,14 @@ mod ensaio {
         }
 
         fn rodar(&mut self, p: &Passo) {
+            self.run_turn(p, p.nivel == Nivel::Plan)
+        }
+
+        fn run_turn(&mut self, p: &Passo, plan: bool) {
             let antes_do_turno = self.executadas();
             self.informar(p.nivel);
             let mut user = json!({"type": "user", "text": format!("step {}", p.id)});
-            if p.nivel == Nivel::Plan {
+            if plan {
                 user["plano"] = json!(true); // what the page adds to every Plan turn
             }
             self.live.send(user);
@@ -306,7 +313,7 @@ mod ensaio {
                 let evento = format!("gate_request `{}` policy `{}`", ev["id"].as_str().unwrap(), ev["policy"].as_str().unwrap());
                 (if trocas.is_empty() { evento } else { format!("{evento}; waited through{trocas}") }, quem)
             } else {
-                ("none (the «Sempre» covered it)".to_string(), "—".to_string())
+                ("none".to_string(), "—".to_string())
             };
             let mut execucoes = self.executadas() - antes_do_turno;
             if let Acao::Editar(a, b) = p.acao {
@@ -335,7 +342,13 @@ mod ensaio {
         fn fechar(self, titulo: &str, esperado: &[(&str, bool, usize)]) -> (Home, String) {
             let Ensaio { home, live, server, tabela, nota, .. } = self;
             live.finish();
-            server.join().unwrap();
+            let requests = server.join().unwrap();
+            for (i, row) in tabela.iter().enumerate() {
+                if row.nivel == Nivel::Plan && !row.evento.starts_with("gate_request") && row.execucoes == 0 {
+                    let result = requests[2 * i + 1]["messages"].as_array().unwrap().last().unwrap();
+                    assert!(result["content"].as_str().unwrap().starts_with("RECUSADO"), "{result}");
+                }
+            }
             println!("\n{titulo}\n");
             println!("| Level | Request id | Action | Human decision | Anna's event | Executions |");
             println!("|---|---|---|---|---|---|");
@@ -349,6 +362,51 @@ mod ensaio {
             }
             (home, nota)
         }
+    }
+
+    pub fn automatic_project_commands() {
+        use Acao::Bash;
+        use Nivel::*;
+        use Pessoa::*;
+        let steps = [
+            passo(Plan, "plan-npm", Bash("npm run x"), Recusar),
+            passo(Plan, "plan-cargo", Bash("cargo test"), Recusar),
+            passo(Plan, "plan-read", Bash("ls"), Rodar),
+            passo(Manual, "manual-npm", Bash("npm run x"), Recusar),
+            passo(Manual, "manual-cargo", Bash("cargo test"), Rodar),
+            passo(Manual, "manual-read", Bash("ls"), Rodar),
+            passo(Auto, "auto-npm", Bash("npm run x"), Rodar),
+            passo(Auto, "auto-cargo", Bash("cargo test"), Rodar),
+            passo(Auto, "auto-read", Bash("ls"), Rodar),
+            passo(Full, "full-npm", Bash("npm run x"), Rodar),
+            passo(Full, "full-cargo", Bash("cargo test"), Rodar),
+            passo(Full, "full-read", Bash("ls"), Rodar),
+            passo(Plan, "level-only", Bash("cargo test"), Recusar),
+        ];
+        let mut run = Ensaio::abrir(&steps, true);
+        run.rodar_todos(&steps[..12], 0, 0);
+        run.run_turn(&steps[12], false);
+        run.fechar("Automatic project commands and simple reads", &[
+            ("plan-npm", false, 0), ("plan-cargo", false, 0), ("plan-read", false, 1),
+            ("manual-npm", true, 0), ("manual-cargo", true, 1), ("manual-read", false, 1),
+            ("auto-npm", false, 1), ("auto-cargo", false, 1), ("auto-read", false, 1),
+            ("full-npm", false, 1), ("full-cargo", false, 1), ("full-read", false, 1),
+            ("level-only", false, 0),
+        ]);
+        let mut legacy = Ensaio::abrir(&steps[..1], false);
+        legacy.rodar(&steps[0]);
+        legacy.fechar("Plan turn without a level", &[("plan-npm", false, 0)]);
+
+        let home = Home::new();
+        let bin = Home::new();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.0.join("sh")).unwrap();
+        let (url, server) = gateway(vec![tools(vec![steps[0].acao.chamada("terminal")]), text("Done.")]);
+        let child = home.spawn_env(&url, &["-p", "check"], &[("PATH", bin.0.to_str().unwrap())]);
+        assert!(child.wait_with_output().unwrap().status.success());
+        let requests = server.join().unwrap();
+        let result = requests[1]["messages"].as_array().unwrap().last().unwrap();
+        assert!(result["content"].as_str().unwrap().starts_with("RECUSADO"));
+        assert!(!home.0.join("executor.log").exists());
     }
 
     pub fn sempre_do_edit_nao_libera_catastrofica_no_full() {

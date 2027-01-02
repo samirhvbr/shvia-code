@@ -69,6 +69,10 @@ fn preview_json(p: &Preview) -> Value {
 }
 
 impl Frontend for JsonSink {
+    fn command_level(&self) -> Option<nivel::Nivel> {
+        if self.plano { Some(nivel::Nivel::Plan) } else { nivel::atual() }
+    }
+
     fn on_event(&mut self, ev: &Event) {
         match ev {
             Event::Model { model, server_label, .. } => {

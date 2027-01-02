@@ -10,6 +10,11 @@ use crate::telemetry::Telemetry;
 use crate::types::{Event, ToolCall};
 
 pub trait Frontend {
+    /// Approval context for local shell tools, including delegated work.
+    fn command_level(&self) -> Option<crate::nivel::Nivel> {
+        crate::nivel::atual()
+    }
+
     /// O agente vai esperar o modelo (antes de cada volta). O terminal mostra um spinner; o
     /// host NDJSON não precisa de nada, então o padrão é não fazer nada.
     fn waiting(&mut self) {}

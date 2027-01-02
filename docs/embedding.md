@@ -140,6 +140,11 @@ Two different things are called "always", and a host must not confuse them:
   `scope` (tool name) until the process exits. On a `bash` card it covers later confirm-class shell
   commands, not only the one shown.
 
+**Since 0.19.1**, the Plan level or a turn with `plano: true` refuses allowlisted project
+commands locally. Manual emits a `confirm` request before execution, even for `npm run x`
+and `cargo test`. Sandbox exceptions still require `always`. Simple reads such as `ls`
+stay automatic. Edit, Auto, Full and hosts sending neither signal keep their previous rules.
+
 **Since 0.17.0 a remembered decision applies only while the host's level is `edit`.** The host
 tells its level with `{"type":"approval","level":"manual"|"edit"|"auto"|"full"|"plan"}`. The stdin
 reader applies it at once and never queues it, like a `credential` line: a request decided after the

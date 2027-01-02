@@ -243,6 +243,10 @@ fn question_for(scope: &str, destructive: bool) -> String {
 }
 
 impl Frontend for Ui {
+    fn command_level(&self) -> Option<crate::nivel::Nivel> {
+        crate::nivel::atual().or(Some(crate::nivel::Nivel::Manual))
+    }
+
     fn waiting(&mut self) {
         if self.turn_started.is_none() {
             self.turn_started = Some(Instant::now());

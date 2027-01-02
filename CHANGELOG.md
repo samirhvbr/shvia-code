@@ -3,17 +3,33 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.17 - Sync protected path checks with service approval
+
+- Carry forward the updated service approval, process checks and checkpoint notices.
+
 ## 0.19.16 - Request one-time approval to keep a background service running
 
 - Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
+
+## 0.19.13 - Sync protected path checks with graceful command stops
+
+- Keep the protected path policy aligned with checkpoint and command lifecycle changes.
 
 ## 0.19.12 - Allow Git cleanup on stop and preserve undo checkpoints
 
 - Give Git time to release locks, report forced stops and missing checkpoints, and recheck cancellation before changes. Allow ten minutes for commit hooks. Keep background services only for fresh approvals and Full outside isolation.
 
+## 0.19.9 - Sync protected path checks with nonzero exit handling
+
+- Include the background process fix from the command branch and retain the reviewed path rules.
+
 ## 0.19.8 - Keep background services running after a nonzero exit
 
 - Outside isolation, preserve background processes and report them even when the foreground command exits with an error. Stop and timeout still end the group.
+
+## 0.19.7 - Sync protected path checks with the revised command behavior
+
+- Carry the reviewed protected path rules forward with the updated approval and background process behavior.
 
 ## 0.19.6 - Keep background services alive after successful commands
 
@@ -28,6 +44,11 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
 - Allowlisted Git reads remain automatic in Plan and Manual while retaining isolation. Mixed chains still check each command.
 - Standalone terminal sessions and print mode keep the pre-0.19.1 behavior when no host level is set.
+
+## 0.19.3 - Align protected path segments and key names with Desktop
+
+- Protect .ssh and .aws at any depth, including the directory itself, and match id_ed25519 key names.
+- Apply the same filename rules to file tools and automatic shell argument checks.
 
 ## 0.19.2 - Bound command output draining and enforce Git deadlines
 

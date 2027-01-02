@@ -1521,8 +1521,7 @@ fn escapa_da_raiz(tok: &str) -> bool {
 ///
 /// O que ela recusa (rebaixando o segmento para `Confirm`, não bloqueando):
 ///
-///  - qualquer token na **denylist de segredos** (`guard::denied`): `.env`, `*.pem`, `id_rsa*`,
-///    `credentials`, `/.ssh/`, `/.aws/`, `.git/` — a mesma lista das tools de arquivo;
+///  - any protected file argument, using the same `guard::denied` rules as the file tools;
 ///  - caminho **absoluto** (`/etc/...`) ou de **home** (`~/...`): fora da raiz do projeto;
 ///  - `..` que **escapa** da raiz;
 ///  - **qualquer token com expansão de variável** (`$HOME/x`, `"$dir/y"`, `$SHVIA_API_KEY`):
@@ -2197,6 +2196,37 @@ mod tests {
         let root = sandbox();
         assert!(read_file(&root, ".env", MAX_BYTES).starts_with("RECUSADO"));
         assert!(read_file(&root, "src/main.rs", MAX_BYTES).contains("fn main"));
+    }
+
+    fn assert_protected_paths(paths: &[&str]) {
+        let root = sandbox();
+        for path in paths {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "synthetic fixture").unwrap();
+            let blocked = read_file(&root, path, MAX_BYTES).starts_with("RECUSADO");
+            let policy = classify(&format!("cat {path}"));
+            assert!(blocked && policy == Policy::Confirm, "{path}: blocked={blocked}, policy={policy:?}");
+        }
+    }
+
+    #[test]
+    fn protected_directory_segments_cover_the_project_root() {
+        assert_protected_paths(&[".ssh/config", ".aws/config", "nested/.ssh/config", "nested/.AWS/config"]);
+        for path in [".ssh", "nested/.ssh/", ".aws", "nested/.AWS", "nested/.git/"] {
+            assert!(guard::denied(path), "{path}");
+            assert_eq!(classify(&format!("ls {path}")), Policy::Confirm, "{path}");
+        }
+    }
+
+    #[test]
+    fn protected_key_names_follow_the_desktop_rules() {
+        assert_protected_paths(&["id_ed25519", "sub/ID_ED25519_work", "id_rsa_work", "keys/.key", ".pem"]);
+        assert!(guard::denied("sub/id_ed25519_work/"));
+        for name in [".ssh-notes", "docs/.aws-guide", "src/my_id_ed25519.rs", "docs/keys.txt"] {
+            assert!(!guard::denied(name), "{name}");
+            assert_eq!(classify(&format!("cat {name}")), Policy::Auto, "{name}");
+        }
     }
 
     /// Approves everything and remembers the path the card named.

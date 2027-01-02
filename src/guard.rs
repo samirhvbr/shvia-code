@@ -91,23 +91,17 @@ pub fn denied(rel: &str) -> bool {
 }
 
 fn nome_negado(low: &str) -> bool {
-    let base = low.rsplit('/').next().unwrap_or(low);
-    // Nunca escrever em .git/ — um hook (.git/hooks/*) ou .git/config vira execução
-    // de código arbitrária na máquina do dev quando o git roda.
-    if base == ".git" || low == ".git" || low.starts_with(".git/") || low.contains("/.git/") || low.ends_with("/.git") {
+    // Keep path segments and filename rules aligned with Desktop's Claude runner.
+    if low.split('/').any(|part| matches!(part, ".git" | ".ssh" | ".aws")) {
         return true;
     }
+    let base = low.rsplit('/').find(|part| !part.is_empty()).unwrap_or(low);
     base == ".env"
-        // .env.example é template público — não é segredo.
         || (base.starts_with(".env.") && base != ".env.example")
-        || matches!(
-            Path::new(base).extension().and_then(|s| s.to_str()),
-            Some("pem") | Some("key") | Some("p8") | Some("p12") | Some("pfx")
-        )
+        || [".pem", ".key", ".p8", ".p12", ".pfx"].iter().any(|suffix| base.ends_with(suffix))
         || base.starts_with("id_rsa")
+        || base.starts_with("id_ed25519")
         || low.contains("credentials")
-        || low.contains("/.ssh/")
-        || low.contains("/.aws/")
 }
 
 /// Does a file here run code later, without anybody running the project? Opening the folder in an editor, entering it, making a

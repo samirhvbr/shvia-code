@@ -65,7 +65,6 @@ fn timeout_bash() -> Option<Duration> {
 /// Defs enviadas ao modelo (`tools[]` do protocolo).
 pub fn defs() -> Vec<ToolDef> {
     let mut defs = todas();
-    // Said only where it is true: without isolation there is nothing to leave.
     if let Some(d) = defs.iter_mut().find(|d| d.name == "bash" && isolamento::ativo()) {
         let fechada = isolamento::rede_fechada();
         let servicos = if fechada { " Servidor que o próprio comando abre em 127.0.0.1 funciona; os desta máquina, só os que a pessoa abriu." } else { "" };
@@ -74,9 +73,11 @@ pub fn defs() -> Vec<ToolDef> {
              outside_sandbox=true.",
             isolamento::limites(fechada)
         ));
+    }
+    if let Some(d) = defs.iter_mut().find(|d| d.name == "bash") {
         d.parameters["properties"]["outside_sandbox"] = json!({
             "type": "boolean",
-            "description": "Pede à pessoa o que o isolamento fechou a este comando: a porta desta máquina que ele tentou, a rede ou, se não foi isso, rodar fora dele. Só vale depois de ele falhar isolado, com o motivo em why."
+            "description": "Pede à pessoa o que o isolamento fechou a este comando: a porta desta máquina que ele tentou, a rede ou, se não foi isso, rodar fora dele. Use após falha do isolamento ou para manter um serviço encerrado pela anna. Repita a mesma linha e explique em why."
         });
     }
     defs
@@ -437,14 +438,18 @@ fn politica_de_escrita(root: &Path, pedido: &str, real: &Path) -> Policy {
     }
 }
 
+pub(crate) const NO_GIT: &str = "\nAviso: esta pasta não usa Git. As alterações ficam sem ponto de volta.";
 pub(crate) const NO_CHECKPOINT: &str = "\nAviso: esta ação ficou sem ponto de volta.";
 pub(crate) const FORCED: &str = "\nFoi necessário encerrar à força. Se o Git estava em execução, a trava .git/index.lock pode ter ficado.";
-pub(crate) const STOPPED: &str = "\nA anna encerrou o grupo em segundo plano. Para manter o serviço, peça aprovação para executar fora do isolamento.";
+pub(crate) const STOPPED: &str = "\nA anna encerrou o grupo em segundo plano. Para manter o serviço, peça aprovação repetindo a mesma linha com outside_sandbox=true e o motivo em why.";
 
 /// Report snapshot failure without changing the success/error prefix or shell exit marker.
 fn before_change(root: &Path, label: &str) -> Result<&'static str, String> {
+    static NO_GIT_SHOWN: AtomicBool = AtomicBool::new(false);
     let warning = if crate::checkpoint::snapshot(root, label).is_some() {
         ""
+    } else if !crate::interrupcao::pedido() && root.ancestors().all(|dir| matches!(dir.join(".git").try_exists(), Ok(false))) {
+        if NO_GIT_SHOWN.swap(true, Ordering::Relaxed) { "" } else { NO_GIT }
     } else {
         NO_CHECKPOINT
     };
@@ -579,7 +584,13 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
     let isola = sandboxed_class && isolamento::isola(command);
     // More than the isolation gives asks even where a remembered «Sempre» or the page's Auto would answer: the model wants it because of
     // what the project printed. Before the command fails in there, there is nothing to ask for.
-    let abrir = if fora && isola { isolamento::falta(command) } else { None };
+    let abrir = if fora && !matches!(level, Some(Nivel::Full | Nivel::Plan)) && isolamento::stopped_service(command) {
+        Some(Abrir::Servico)
+    } else if fora && isola {
+        isolamento::falta(command)
+    } else {
+        None
+    };
     if abrir.is_some() {
         policy = Policy::Always;
     }
@@ -609,11 +620,11 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
         fe.warn(&aviso);
     }
     let linha = automatic.as_deref().unwrap_or(command);
-    if !isola || abrir == Some(Abrir::Tudo) {
-        let output = executar_bash(root, linha, timeout_bash(), None, keep_background);
+    if !isola || matches!(abrir, Some(Abrir::Tudo | Abrir::Servico)) {
+        let output = run_shell(root, command, linha, timeout_bash(), None, keep_background);
         return if warning.is_empty() { output } else { format!("{}\n{output}", warning.trim()) };
     }
-    let rodar = |j: &mut Jaula| executar_bash(root, linha, timeout_bash(), Some(j), false);
+    let rodar = |j: &mut Jaula| run_shell(root, command, linha, timeout_bash(), Some(j), false);
     let (saida, jaula) = match isolamento::isolado(root, command, roda_codigo_do_projeto(command, ProjectCheck::Isolation), rodar) {
         Ok(r) => r,
         Err(motivo) => return format!("ERRO: não consegui isolar o comando: {motivo}. Ele não rodou; com outside_sandbox=true, a pessoa decide."),
@@ -644,8 +655,8 @@ fn roda_codigo_do_projeto(cmd: &str, check: ProjectCheck) -> bool {
 
 /// Isolated commands always end with the jail. Outside it only a fresh
 /// approval or Full permits a background service to outlive the shell.
-fn executar_bash(
-    root: &Path, command: &str, teto: Option<Duration>, mut jaula: Option<&mut Jaula>, keep_background: bool,
+fn run_shell(
+    root: &Path, original: &str, command: &str, teto: Option<Duration>, mut jaula: Option<&mut Jaula>, keep_background: bool,
 ) -> String {
     let mut cmd = match &mut jaula {
         Some(j) => j.comando(command),
@@ -677,7 +688,10 @@ fn executar_bash(
             cap(&s, MAX_OUTPUT), teto.map(|t| t.as_secs()).unwrap_or(0), force_notice(forced)
         ),
         Fim::Background => "\nHá um processo em segundo plano. / A process is running in the background.",
-        Fim::StoppedBackground => STOPPED,
+        Fim::StoppedBackground => {
+            isolamento::remember_service(original);
+            STOPPED
+        }
         Fim::Terminou => "",
     };
     format!("{}{notice}\n[exit {code}]", cap(&s, MAX_OUTPUT))
@@ -842,7 +856,34 @@ struct Arvore;
 impl Arvore {
     #[cfg(unix)]
     fn has_children(&self, child: &Child) -> bool {
-        rustix::process::test_kill_process_group(rustix::process::Pid::from_child(child)).is_ok()
+        if rustix::process::test_kill_process_group(rustix::process::Pid::from_child(child)).is_err() {
+            return false;
+        }
+        // An orphan can stay in the group as a zombie when PID 1 never waits.
+        // Fall back to the signal probe if procfs cannot confirm any member.
+        #[cfg(target_os = "linux")]
+        if let Ok(entries) = std::fs::read_dir("/proc") {
+            let mut dead = false;
+            for entry in entries.flatten() {
+                if !entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) {
+                    continue;
+                }
+                let Ok(stat) = std::fs::read(entry.path().join("stat")) else { continue };
+                // The parenthesized name can include spaces, parentheses or invalid UTF-8.
+                let Some(end) = stat.iter().rposition(|b| *b == b')') else { continue };
+                let Ok(rest) = std::str::from_utf8(&stat[end+1..]) else { continue };
+                let mut fields = rest.split_ascii_whitespace();
+                let state = fields.next();
+                if fields.nth(1).and_then(|n| n.parse().ok()) == Some(child.id()) {
+                    if !matches!(state, Some("Z" | "X")) {
+                        return true;
+                    }
+                    dead = true;
+                }
+            }
+            return !dead && rustix::process::test_kill_process_group(rustix::process::Pid::from_child(child)).is_ok();
+        }
+        true
     }
 
     #[cfg(not(unix))]
@@ -1731,12 +1772,16 @@ fn run_git(root: &Path, args: &[&str]) -> String {
     checked_git(root, args, false).unwrap_or_else(|error| error)
 }
 
+fn commit_timeout(timeout: Option<Duration>) -> Option<Duration> {
+    timeout.map(|t| t.max(Duration::from_secs(600)))
+}
+
 fn checked_git(root: &Path, args: &[&str], keep_background: bool) -> Result<String, String> {
     let saida = match args {
         [cmd @ ("diff" | "status"), rest @ ..] => git_leitura(root, cmd, rest),
         // The person approved it, and its hooks run with what they have in their own terminal.
         _ => {
-            let timeout = if args.first() == Some(&"commit") { Some(Duration::from_secs(600)) } else { timeout_bash() };
+            let timeout = if args.first() == Some(&"commit") { commit_timeout(timeout_bash()) } else { timeout_bash() };
             output_with_timeout(subprocess::da_pessoa("git").args(args).current_dir(root), None, timeout, keep_background)
         }
     };
@@ -1826,6 +1871,18 @@ mod tests {
 
 
     // ── F-04: teto de tempo do bash ─────────────────────────────────────────
+
+    #[test]
+    fn commit_timeout_respects_longer_and_disabled_deadlines() {
+        assert_eq!(commit_timeout(None), None);
+        for (seconds, expected) in [(1,600),(600,600),(900,900)] {
+            assert_eq!(commit_timeout(Some(Duration::from_secs(seconds))), Some(Duration::from_secs(expected)));
+        }
+    }
+
+    fn executar_bash(root: &Path, command: &str, timeout: Option<Duration>, jail: Option<&mut Jaula>, keep: bool) -> String {
+        run_shell(root, command, command, timeout, jail, keep)
+    }
 
     #[test]
     fn comando_rapido_passa_inteiro_pelo_teto() {

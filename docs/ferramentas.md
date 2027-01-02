@@ -163,7 +163,10 @@ Other commands still require confirmation and destructive commands always go to 
    "properties":{"command":{"type":"string"},
      "why":{"type":"string","description":"1 linha: por que este comando."}}}}
 ```
-Where commands are isolated (0.18.0, below) the description says so, and there is one more property, `outside_sandbox`.
+The description indicates whether isolation is active. If Anna closed a background
+service, repeat the exact command with `outside_sandbox: true` and explain why
+in `why`. This requests a fresh approval for that run only, including in Auto
+and Edit. Denying it does not run the command. Full needs no extra approval.
 
 - **Allowlist (auto)** — a lista viva é a `ALLOWLIST` e suas guardas em `src/tools.rs`; em resumo:
   navegação e leitura (`ls`, `cat`, `pwd`, `echo`, `cd`, `head`, `tail`, `wc`, `file`,
@@ -318,7 +321,7 @@ investigating an index lock. Anna never removes the repository's lock.
 
 Shell commands, Git reads and staging get **120 seconds** per invocation by default.
 Set `bash_timeout` in `config.toml` or `SHVIA_BASH_TIMEOUT` to change it. Zero disables
-that deadline. The commit step of `git_commit` has its own ten-minute limit for hooks.
+that deadline. The commit step of `git_commit` uses the longer of ten minutes and the configured deadline. Zero disables both.
 
 Both output streams drain concurrently. After the leader exits, the engine allows up
 to 400 ms for the pipes to close and keeps the foreground exit code. Outside isolation,
@@ -351,7 +354,7 @@ that you configured can be a file of the project.
 The card shows the message and `git diff --staged --stat`. With `add_all` the preview
 uses `git status --short`, including new files. Staging happens only after approval.
 A failed `git add -A` stops the commit. The preview and staging use the command
-deadline. The commit and its hooks share ten minutes. A push always requires a separate command.
+deadline. The commit and its hooks share the longer deadline described above. A push always requires a separate command.
 
 `add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
 list on the card, and prefer staging the paths you want.
@@ -414,7 +417,7 @@ commands, the engine attempts a snapshot using a temporary Git index and a commi
 index and working tree unchanged. A 30-second debounce groups bursts of operations.
 Anna clears its private temporary index and lock before and after staging. A failed
 snapshot adds a warning to the action result. A stop during the snapshot cancels
-the pending change, even if the person already approved it.
+the pending change, even if the person already approved it. Outside a Git repository, Anna warns only once per session.
 
 Restaurar é ação do **dev** no REPL (nunca uma tool do modelo):
 

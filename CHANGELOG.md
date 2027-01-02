@@ -3,6 +3,10 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.16 - Request one-time approval to keep a background service running
+
+- Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
+
 ## 0.19.12 - Allow Git cleanup on stop and preserve undo checkpoints
 
 - Give Git time to release locks, report forced stops and missing checkpoints, and recheck cancellation before changes. Allow ten minutes for commit hooks. Keep background services only for fresh approvals and Full outside isolation.

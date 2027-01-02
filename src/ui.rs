@@ -176,6 +176,7 @@ impl Ui {
     fn ask(&mut self, policy: Policy, scope: &str, abrir: Option<&Abrir>) -> bool {
         let destructive = policy == Policy::Always;
         let question = match abrir {
+            Some(Abrir::Servico) => "Rodar fora do isolamento só desta vez e manter o serviço em segundo plano?".into(),
             Some(Abrir::Portas(_)) => "Abrir isso para os comandos que rodam sem aprovação?".into(),
             Some(_) => "Rodar assim, agora e sempre que este comando se repetir nesta sessão?".into(),
             None => question_for(scope, destructive),
@@ -300,7 +301,7 @@ impl Frontend for Ui {
         let mut summary = out.to_owned();
         let mut notices = Vec::new();
         if matches!(call.name.as_str(), "edit_file" | "write_file" | "bash" | "git_commit" | "git_status" | "git_diff") {
-            for notice in [crate::tools::NO_CHECKPOINT, crate::tools::FORCED, crate::tools::STOPPED] {
+            for notice in [crate::tools::NO_GIT, crate::tools::NO_CHECKPOINT, crate::tools::FORCED, crate::tools::STOPPED] {
                 if summary.lines().any(|l| l == notice.trim()) {
                     notices.push(notice.trim());
                     summary = summary.replace(notice, "");

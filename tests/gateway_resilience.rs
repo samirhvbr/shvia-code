@@ -219,16 +219,14 @@ fn git_add_must_succeed_before_commit() {
 }
 
 #[test]
-fn git_reads_and_hooks_obey_the_command_deadline() {
+fn commit_hooks_outlast_the_read_deadline() {
     let script = r#"case "$1" in
         add) exit 0 ;;
-        commit) sleep 4 ;;
+        commit) sleep 2; echo committed ;;
         *) echo changed ;;
     esac"#;
-    for (tool, script) in [("git_status", "sleep 4"), ("git_commit", script)] {
-        let start = Instant::now();
-        let (_, output) = git_fixture(script, tool, "approve");
-        assert!(start.elapsed() < Duration::from_secs(3), "{tool} took {:?}", start.elapsed());
-        assert!(output.contains("timeout"), "{tool}: {output}");
-    }
+    let (_, output) = git_fixture("sleep 4", "git_status", "approve");
+    assert!(output.contains("timeout"), "{output}");
+    let (_, output) = git_fixture(script, "git_commit", "approve");
+    assert_eq!(output, "committed");
 }

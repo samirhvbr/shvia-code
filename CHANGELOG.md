@@ -3,6 +3,11 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.4 - Preserve automatic Git queries and standalone terminal behavior
+
+- Allowlisted Git reads remain automatic in Plan and Manual while retaining isolation. Mixed chains still check each command.
+- Standalone terminal sessions and print mode keep the pre-0.19.1 behavior when no host level is set.
+
 ## 0.19.1 - Enforce Plan and Manual for automatic project commands
 
 - Plan refuses allowlisted shell commands that run project code. Manual and the standalone terminal ask first.

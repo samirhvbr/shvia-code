@@ -3,6 +3,14 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.17 - Sync protected path checks with service approval
+
+- Carry forward the updated service approval, process checks and checkpoint notices.
+
+## 0.19.16 - Request one-time approval to keep a background service running
+
+- Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
+
 ## 0.19.13 - Sync protected path checks with graceful command stops
 
 - Keep the protected path policy aligned with checkpoint and command lifecycle changes.

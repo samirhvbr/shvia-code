@@ -3,6 +3,10 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.11 - Explain Ubuntu AppArmor isolation setup
+
+- Show setup guidance and the original bubblewrap diagnostic when an isolation probe fails under the user namespace restriction. Check the documented profile on Ubuntu 24.04.
+
 ## 0.19.10 - Check command isolation on Ubuntu 24.04
 
 - Build the CLI and report its isolation status on a hosted Ubuntu runner with the distribution package and the existing kernel settings.

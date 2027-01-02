@@ -99,5 +99,23 @@ jobs:
           cat /sys/module/apparmor/parameters/enabled
           sysctl kernel.apparmor_restrict_unprivileged_userns
           home=$(mktemp -d "$RUNNER_TEMP/anna-home.XXXXXX")
-          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-config"
-          grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-config"
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          echo "Without bubblewrap on PATH"
+          env -i HOME="$home" PATH="$home" ./target/debug/anna config
+          echo "Distribution defaults"
+          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-before"
+          if grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-before"; then
+            exit 0
+          fi
+
+          # Apply the guide's profile only on this disposable hosted runner.
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          test ! -e /etc/apparmor.d/anna-bwrap
+          sudo install -m 0644 docs/anna-bwrap /etc/apparmor.d/anna-bwrap
+          sudo apparmor_parser -a /etc/apparmor.d/anna-bwrap
+          echo "With the bubblewrap profile"
+          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-after"
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-after"

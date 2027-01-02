@@ -3,6 +3,14 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.13 - Sync protected path checks with graceful command stops
+
+- Keep the protected path policy aligned with checkpoint and command lifecycle changes.
+
+## 0.19.12 - Allow Git cleanup on stop and preserve undo checkpoints
+
+- Give Git time to release locks, report forced stops and missing checkpoints, and recheck cancellation before changes. Allow ten minutes for commit hooks. Keep background services only for fresh approvals and Full outside isolation.
+
 ## 0.19.9 - Sync protected path checks with nonzero exit handling
 
 - Include the background process fix from the command branch and retain the reviewed path rules.

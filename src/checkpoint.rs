@@ -4,9 +4,7 @@
 //! e `commit-tree` — guardado em `refs/anna/checkpoint`. Nada toca o índice
 //! real nem a working tree: `git status` do dev continua idêntico.
 //!
-//! Rede de segurança, não feature de fluxo: QUALQUER falha (sem git, repo
-//! vazio, git antigo) é silenciosa — jamais bloqueia a edição. O restore é
-//! ação do DEV no REPL (`/rollback`), nunca uma tool do modelo.
+//! The caller reports a missing checkpoint. Only the developer can restore one.
 //!
 //! Limite documentado: o restore devolve o CONTEÚDO rastreado da foto;
 //! arquivos criados DEPOIS dela permanecem no disco (remoção é manual).
@@ -49,26 +47,36 @@ fn is_git_repo(root: &Path) -> bool {
     git(root, &[], &["rev-parse", "--git-dir"]).is_some()
 }
 
-/// Fotografa o estado atual ANTES de uma escrita. Retorna o sha (ou None,
-/// silencioso). O `label` vai na mensagem do commit-objeto — útil no
-/// `git log refs/anna/checkpoint` pra saber o que disparou a foto.
+/// Only the process-private index and its lock belong to us. Never remove a
+/// repository lock, even after a hard stop.
+fn clear_index(index: &Path) -> std::io::Result<()> {
+    for path in [index.to_owned(), index.with_extension("lock")] {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Return the checkpoint covering this edit, including a recent one in a burst.
 pub fn snapshot(root: &Path, label: &str) -> Option<String> {
     if !is_git_repo(root) {
         return None;
     }
     let now = now_secs();
-    let last = LAST_SNAPSHOT.load(Ordering::Relaxed);
-    if now - last < DEBOUNCE_SECS {
-        return None; // foto recente cobre esta rajada
+    if now - LAST_SNAPSHOT.load(Ordering::Relaxed) < DEBOUNCE_SECS {
+        if let Some(sha) = last(root) {
+            return Some(sha);
+        }
     }
 
-    // Índice temporário: o add -A acontece NELE — índice real intocado.
     let tmp = std::env::temp_dir().join(format!("anna-ckpt-index-{}", std::process::id()));
-    let envs: Vec<(&str, String)> = vec![("GIT_INDEX_FILE", tmp.to_string_lossy().into_owned())];
-
-    git(root, &envs, &["add", "-A"])?;
-    let tree = git(root, &envs, &["write-tree"])?;
-    let _ = std::fs::remove_file(&tmp);
+    clear_index(&tmp).ok()?;
+    let envs = [("GIT_INDEX_FILE", tmp.to_string_lossy().into_owned())];
+    let tree = git(root, &envs, &["add", "-A"]).and_then(|_| git(root, &envs, &["write-tree"]));
+    let _ = clear_index(&tmp);
+    let tree = tree?;
 
     // Parent = HEAD quando existe (repo com histórico); repo virgem = sem parent.
     let msg = format!("anna checkpoint: {label}");

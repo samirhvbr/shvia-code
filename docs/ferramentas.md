@@ -307,28 +307,28 @@ Allowlisted commands can execute project code (`make test`, `npm run …`). Manu
 
 #### Stopping the turn (0.14.0)
 
-Ctrl-C in the terminal, or `{"type":"cancel"}` from an NDJSON host, kills a running command
-with its whole process group, even with `bash_timeout = 0`, and the model receives the
-captured output followed by `ERRO: o usuário interrompeu o turno — o comando foi encerrado
-(grupo de processos morto).` Before 0.14.0 the child
-kept running: it lives in its own process group, so the terminal's SIGINT never reached it,
-and only `anna` died.
+Ctrl-C in the terminal or `{"type":"cancel"}` from an NDJSON host stops the current
+turn even when deadlines are disabled. The response includes the output captured so far.
+On Unix, Stop and timeouts send SIGTERM to the process group and allow up to two
+seconds for cleanup before SIGKILL. This lets Git release its own locks. Windows
+uses job termination. After forced termination, check for other Git activity before
+investigating an index lock. Anna never removes the repository's lock.
 
 #### Command deadlines
 
-Shell commands and Git tools each get **120 seconds** per invocation by default.
-Set `bash_timeout` in `config.toml` or `SHVIA_BASH_TIMEOUT` to change it. Zero disables the
-execution deadline. Stop remains available even with the deadline disabled.
+Shell commands, Git reads and staging get **120 seconds** per invocation by default.
+Set `bash_timeout` in `config.toml` or `SHVIA_BASH_TIMEOUT` to change it. Zero disables
+that deadline. The commit step of `git_commit` has its own ten-minute limit for hooks.
 
 Both output streams drain concurrently. After the leader exits, the engine allows up
-to 400 ms for the pipes to close, returns the output collected so far under the normal
-32 KiB display limit, and reports a background process if one remains. Outside
-isolation, background services survive both zero and nonzero exits. The response
-keeps the foreground exit code. Redirect output to a file to keep later logs.
-Otherwise, the engine drains and discards later writes while it is running.
+to 400 ms for the pipes to close and keeps the foreground exit code. Outside isolation,
+only Full or a fresh approval allows a background service to outlive a zero or nonzero
+exit. Automatic commands and remembered approvals end with their group. Isolated
+commands end with their jail. Redirect output to a file to retain later logs.
 
-Stop during execution or the drain terminates the process group, as does an
-execution timeout. Isolated commands still clean up their descendants.
+A process that starts a separate session with `setsid` leaves the original process
+group. Group termination alone cannot stop it. Outside isolation, check such
+services separately.
 
 ### `git_status` · `git_diff` · gate: auto
 ```json
@@ -350,8 +350,8 @@ that you configured can be a file of the project.
 ```
 The card shows the message and `git diff --staged --stat`. With `add_all` the preview
 uses `git status --short`, including new files. Staging happens only after approval.
-A failed `git add -A` stops the commit. The preview, staging and commit each use the
-command deadline, including hooks. A push always requires a separate command.
+A failed `git add -A` stops the commit. The preview and staging use the command
+deadline. The commit and its hooks share ten minutes. A push always requires a separate command.
 
 `add_all=true` takes every file that git does not ignore, one on the secrets denylist included: read the
 list on the card, and prefer staging the paths you want.
@@ -412,7 +412,9 @@ Before approved `edit_file`/`write_file` calls and classified destructive shell
 commands, the engine attempts a snapshot using a temporary Git index and a commit at
 `refs/anna/checkpoint`, outside the current branch. Snapshot creation leaves the real
 index and working tree unchanged. A 30-second debounce groups bursts of operations.
-Failures are silent and do not stop a write; this is best effort, not a transaction.
+Anna clears its private temporary index and lock before and after staging. A failed
+snapshot adds a warning to the action result. A stop during the snapshot cancels
+the pending change, even if the person already approved it.
 
 Restaurar é ação do **dev** no REPL (nunca uma tool do modelo):
 

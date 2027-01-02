@@ -20,6 +20,7 @@ use std::io::{self, Write};
 pub struct JsonSink {
     /// Escopos liberados por "sempre nesta sessão" (decision=always).
     allowed: HashSet<String>,
+    approved_now: bool,
     /// The turn in progress came with `plano: true` (the page's Plan level): no session «Sempre»
     /// applies to it, so every write and command reaches the host, which refuses it.
     plano: bool,
@@ -142,7 +143,12 @@ impl Frontend for JsonSink {
         self.warn(&format!("teto de {teto} voltas do turno atingido — {dica}."));
     }
 
+    fn approved_now(&self) -> bool {
+        self.approved_now
+    }
+
     fn approve(&mut self, policy: Policy, scope: &str, id: &str, preview: &Preview) -> bool {
+        self.approved_now = false;
         if policy == Policy::Auto {
             return true;
         }
@@ -199,6 +205,8 @@ impl Frontend for JsonSink {
                         continue;
                     }
                 }
+                // Hosts in Auto can answer ordinary requests without showing a card.
+                self.approved_now = policy == Policy::Always || self.command_level() != Some(nivel::Nivel::Auto);
                 return match decision {
                     "approve" => true,
                     "always" if policy == Policy::Confirm => {

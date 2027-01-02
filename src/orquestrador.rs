@@ -390,11 +390,7 @@ fn tem_script_test(root: &Path, manifesto: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Roda os comandos em ordem; devolve a saída do PRIMEIRO que falhar.
-///
-/// Só roda o que o `bash` já aprovaria sozinho (`Policy::Auto`) — o gate não é
-/// uma porta dos fundos pra rodar comando sem o dev ver. O que não passar na
-/// allowlist é pulado com aviso, não executado em silêncio.
+/// Only allowlisted checks can run. Apply the terminal's project command gate first.
 fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String> {
     'comandos: for cmd in cmds {
         let (_, Some(automatic)) = tools::shell_policy(cmd) else {
@@ -404,8 +400,12 @@ fn falha_verificacao(root: &Path, cmds: &[String], ui: &mut Ui) -> Option<String
             ));
             continue;
         };
+        let preview = Preview::Command { command: cmd, why: "verificação / verification", abrir: None };
+        if !tools::automatic_policy(cmd, ui.command_level()).is_some_and(|policy| ui.approve(policy, "bash", "", &preview)) {
+            ui.warn(&format!("Verificação pulada / Check skipped: {cmd}"));
+            continue;
+        }
         ui.note(&format!("  $ {cmd}"));
-        // Nobody approves this one either, so it runs isolated. What that may have stopped is the person's to open, one thing at a time.
         let resultado = loop {
             if !isolamento::isola(cmd) {
                 break rodar(sh(&automatic), root);

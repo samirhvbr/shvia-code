@@ -49,6 +49,12 @@ fn main() {
         if roda("4") {
             ensaio::sem_nivel_informado_todo_pedido_vai_ao_host();
         }
+        if roda("5") {
+            ensaio::automatic_project_commands();
+        }
+        if roda("6") {
+            ensaio::standalone_commands();
+        }
         println!("full_confirmation: ok");
     }
     #[cfg(not(unix))]
@@ -255,10 +261,14 @@ mod ensaio {
         }
 
         fn rodar(&mut self, p: &Passo) {
+            self.run_turn(p, p.nivel == Nivel::Plan)
+        }
+
+        fn run_turn(&mut self, p: &Passo, plan: bool) {
             let antes_do_turno = self.executadas();
             self.informar(p.nivel);
             let mut user = json!({"type": "user", "text": format!("step {}", p.id)});
-            if p.nivel == Nivel::Plan {
+            if plan {
                 user["plano"] = json!(true); // what the page adds to every Plan turn
             }
             self.live.send(user);
@@ -306,7 +316,7 @@ mod ensaio {
                 let evento = format!("gate_request `{}` policy `{}`", ev["id"].as_str().unwrap(), ev["policy"].as_str().unwrap());
                 (if trocas.is_empty() { evento } else { format!("{evento}; waited through{trocas}") }, quem)
             } else {
-                ("none (the «Sempre» covered it)".to_string(), "—".to_string())
+                ("none".to_string(), "—".to_string())
             };
             let mut execucoes = self.executadas() - antes_do_turno;
             if let Acao::Editar(a, b) = p.acao {
@@ -335,7 +345,13 @@ mod ensaio {
         fn fechar(self, titulo: &str, esperado: &[(&str, bool, usize)]) -> (Home, String) {
             let Ensaio { home, live, server, tabela, nota, .. } = self;
             live.finish();
-            server.join().unwrap();
+            let requests = server.join().unwrap();
+            for (i, row) in tabela.iter().enumerate() {
+                if row.nivel == Nivel::Plan && !row.evento.starts_with("gate_request") && row.execucoes == 0 {
+                    let result = requests[2 * i + 1]["messages"].as_array().unwrap().last().unwrap();
+                    assert!(result["content"].as_str().unwrap().starts_with("RECUSADO"), "{result}");
+                }
+            }
             println!("\n{titulo}\n");
             println!("| Level | Request id | Action | Human decision | Anna's event | Executions |");
             println!("|---|---|---|---|---|---|");
@@ -348,6 +364,82 @@ mod ensaio {
                 assert_eq!(l.execucoes, *n, "{id}: executions");
             }
             (home, nota)
+        }
+    }
+
+    pub fn automatic_project_commands() {
+        use Acao::Bash;
+        use Nivel::*;
+        use Pessoa::*;
+        let steps = [
+            passo(Plan, "plan-npm", Bash("npm run x"), Recusar),
+            passo(Plan, "plan-cargo", Bash("cargo test"), Recusar),
+            passo(Plan, "plan-read", Bash("ls"), Rodar),
+            passo(Manual, "manual-npm", Bash("npm run x"), Recusar),
+            passo(Manual, "manual-cargo", Bash("cargo test"), Rodar),
+            passo(Manual, "manual-read", Bash("ls"), Rodar),
+            passo(Auto, "auto-npm", Bash("npm run x"), Rodar),
+            passo(Auto, "auto-cargo", Bash("cargo test"), Rodar),
+            passo(Auto, "auto-read", Bash("ls"), Rodar),
+            passo(Full, "full-npm", Bash("npm run x"), Rodar),
+            passo(Full, "full-cargo", Bash("cargo test"), Rodar),
+            passo(Full, "full-read", Bash("ls"), Rodar),
+            passo(Plan, "level-only", Bash("cargo test"), Recusar),
+        ];
+        let mut run = Ensaio::abrir(&steps, true);
+        run.rodar_todos(&steps[..12], 0, 0);
+        run.run_turn(&steps[12], false);
+        run.fechar("Automatic project commands and simple reads", &[
+            ("plan-npm", false, 0), ("plan-cargo", false, 0), ("plan-read", false, 1),
+            ("manual-npm", true, 0), ("manual-cargo", true, 1), ("manual-read", false, 1),
+            ("auto-npm", false, 1), ("auto-cargo", false, 1), ("auto-read", false, 1),
+            ("full-npm", false, 1), ("full-cargo", false, 1), ("full-read", false, 1),
+            ("level-only", false, 0),
+        ]);
+        let mut legacy = Ensaio::abrir(&steps[..1], false);
+        legacy.rodar(&steps[0]);
+        legacy.fechar("Plan turn without a level", &[("plan-npm", false, 0)]);
+
+        let reads = [
+            ("log", "git log"), ("status", "git status"), ("show", "git show"),
+            ("blame", "git blame notes.txt"), ("list", "ls"),
+        ];
+        for level in [Plan, Manual, Edit, Auto, Full] {
+            let cases = reads.map(|(id, cmd)| passo(level, id, Bash(cmd), Rodar));
+            let mut run = Ensaio::abrir(&cases, true);
+            run.rodar_todos(&cases, 0, 0);
+            run.fechar("Queries stay automatic", &reads.map(|(id, _)| (id, false, 1)));
+        }
+        let mixed = [
+            passo(Plan, "plan-chain", Bash("git log && cargo test"), Recusar),
+            passo(Manual, "manual-chain", Bash("git status && npm run x"), Recusar),
+            passo(Edit, "edit-cargo", Bash("cargo test"), Rodar),
+            passo(Edit, "edit-npm", Bash("npm run x"), Rodar),
+        ];
+        let mut run = Ensaio::abrir(&mixed, true);
+        run.rodar_todos(&mixed, 0, 0);
+        run.fechar("Check every command in a chain", &[
+            ("plan-chain", false, 0), ("manual-chain", true, 0), ("edit-cargo", false, 1), ("edit-npm", false, 1),
+        ]);
+    }
+
+    pub fn standalone_commands() {
+        use std::io::Write;
+        let bin = Home::new();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.0.join("sh")).unwrap();
+        let commands = ["npm run x", "cargo test", "git log", "git status", "ls"];
+        for args in [&["-p", "check"][..], &[]] {
+            let home = Home::new();
+            let calls = commands.iter().enumerate().map(|(i, c)| Acao::Bash(c).chamada(&format!("shell-{i}"))).collect();
+            let (url, server) = gateway(vec![tools(calls), text("Done.")]);
+            let mut child = home.spawn_env(&url, args, &[("PATH", bin.0.to_str().unwrap())]);
+            if args.is_empty() {
+                child.stdin.take().unwrap().write_all(b"check\n/exit\n").unwrap();
+            }
+            crate::common::wait_success(child);
+            server.join().unwrap();
+            let log = std::fs::read_to_string(home.0.join("executor.log")).unwrap_or_default();
+            assert_eq!(log.lines().count(), commands.len(), "{args:?}: {log}");
         }
     }
 

@@ -366,19 +366,21 @@ mod linux {
 
     pub fn experimentar(ajuste: &Ajuste, raiz: &Path) -> Estado {
         let mut motivo = String::new();
+        let mut probe_failed = false;
         let mut testar = |com_rede: bool| {
             // Twice, or one stumble leaves the whole session without that option: bubblewrap fails when a disk of the machine goes away while
             // it starts, and Docker takes one away with each container (1 in 5,000 starts, measured).
             for sem_novo in [true, true, false] {
                 SEM_USERNS_NOVO.store(sem_novo, Ordering::Relaxed);
-                let erro = match montar(ajuste, raiz, Uso::Ensaio, com_rede).map(|mut j| j.comando("true").current_dir("/").output()) {
+                let (erro, ran_bwrap) = match montar(ajuste, raiz, Uso::Ensaio, com_rede).map(|mut j| j.comando("true").current_dir("/").output()) {
                     Ok(Ok(o)) if o.status.success() => return true,
-                    Ok(Ok(o)) => String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("bwrap falhou").into(),
-                    Ok(Err(e)) => format!("não consegui rodar o bubblewrap: {e}"),
-                    Err(e) => e,
+                    Ok(Ok(o)) => (String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("bwrap falhou").into(), true),
+                    Ok(Err(e)) => (format!("não consegui rodar o bubblewrap: {e}"), false),
+                    Err(e) => (e, false),
                 };
                 if motivo.is_empty() {
                     motivo = erro;
+                    probe_failed = ran_bwrap;
                 }
             }
             false
@@ -389,6 +391,17 @@ mod linux {
         // Some systems allow the rest, and refuse a network of its own.
         if testar(true) {
             return Estado::Ativo(if ajuste.rede_aberta { Rede::Aberta } else { Rede::NaoFecha(motivo) });
+        }
+        // Only a failed bubblewrap run can have this cause. Preserve setup errors
+        // such as a missing executable, and never change the host policy here.
+        if probe_failed && std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+            .is_ok_and(|value| value.trim() == "1")
+        {
+            motivo = format!(
+                "O AppArmor restringe namespaces de usuário e pode ter bloqueado o bubblewrap. \
+                 No Ubuntu 24.04, peça ao administrador para permitir userns só para /usr/bin/bwrap \
+                 e rode anna config novamente. Veja https://github.com/samirhvbr/shvia-code/blob/master/docs/USER-GUIDE.md#ubuntu-2404 — {motivo}"
+            );
         }
         Estado::Indisponivel(motivo)
     }

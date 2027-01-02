@@ -140,7 +140,10 @@ and Manual asks first. Allowlisted Git queries and simple reads remain automatic
 **On Linux those automatic commands run isolated from your files** (0.18.0+) **and from the network**
 (0.19.0+): they do not see your home folder, except for development tools, and write only in the
 project. It needs bubblewrap (`sudo apt install bubblewrap` on Debian and Ubuntu); without it they run
-as before and `anna` says so once. `anna config` shows whether it is on. When a command needs more,
+as before and `anna` says so once. On Ubuntu 24.04, run `anna config` from the project
+after installing the distribution package. Look for `isolam.: ligado` to confirm that
+isolation is active. The `rede` line reports network isolation separately. See
+[Ubuntu 24.04](#ubuntu-2404) if the probe reports an AppArmor restriction. When a command needs more,
 the model asks you for it: the port of a database, which stays open for that project; the network; or,
 for Docker or your ssh key, to run outside. The last two are good for that command until `anna` exits.
 See [what it covers and what it does not](ferramentas.md#isolation-of-what-runs-with-no-card-0180-linux).
@@ -168,6 +171,42 @@ reviewer receive only read tools and `todo_write`; the executor receives the nor
 registry. Plan approval does not remove tool gates. Verification commands outside the
 automatic shell allowlist are skipped with a warning; a review verdict does not prove
 that every desired test executed.
+
+### Ubuntu 24.04
+
+If `anna config` reports that bubblewrap is missing, install the Ubuntu package
+with `sudo apt install bubblewrap` and check again. If isolation is already
+active, no profile change is needed.
+
+If the probe still fails, check `sysctl kernel.apparmor_restrict_unprivileged_userns`.
+A value of `1` means [Ubuntu restricts user namespaces](https://documentation.ubuntu.com/release-notes/24.04/).
+The original bubblewrap error follows the hint. Other causes are possible.
+
+An administrator can review the example profile below and allow user
+namespaces specifically for the distribution binary at `/usr/bin/bwrap`. This
+applies to **every caller of that binary** on this machine. It leaves the global
+restriction in place. If a local profile already covers this binary, consult the
+administrator responsible for it before making changes.
+
+The following commands work with a packaged installation. Review the profile
+before running them. Stop if the destination already exists.
+
+```sh
+test ! -e /etc/apparmor.d/anna-bwrap &&
+  sudo install -m 0644 /dev/stdin /etc/apparmor.d/anna-bwrap <<'ANNA_BWRAP' &&
+abi <abi/4.0>,
+include <tunables/global>
+
+profile anna-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+ANNA_BWRAP
+  sudo apparmor_parser -a /etc/apparmor.d/anna-bwrap
+anna config
+```
+
+Check for `isolam.: ligado` and restart any existing Anna sessions. Anna only
+reports its probe result. It never installs a profile or changes kernel settings.
 
 ## Sessions, checkpoints and statistics
 

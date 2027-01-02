@@ -611,7 +611,9 @@ fn bash(root: &Path, command: &str, why: &str, fora: bool, id: &str, fe: &mut dy
         isolamento::abrir(command, a);
     }
     let aviso = match isolamento::estado() {
-        Estado::Indisponivel(motivo) => format!("isolamento indisponível: {motivo}. O que roda sem a sua aprovação tem acesso a tudo o que é seu."),
+        Estado::Indisponivel(motivo) => format!(
+            "Isolamento indisponível. O que roda sem a sua aprovação tem acesso a tudo o que é seu. {motivo}"
+        ),
         Estado::Ativo(Rede::NaoFecha(motivo)) => format!("não consegui isolar a rede: {motivo}. O que roda sem a sua aprovação pode usá-la."),
         _ => String::new(),
     };

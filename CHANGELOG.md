@@ -3,6 +3,10 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.18 - Sync Ubuntu isolation checks with service approval
+
+- Carry forward the updated service approval, process checks and checkpoint notices.
+
 ## 0.19.17 - Sync protected path checks with service approval
 
 - Carry forward the updated service approval, process checks and checkpoint notices.
@@ -11,6 +15,14 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
 - Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
 
+## 0.19.15 - Make Ubuntu isolation guidance usable from packaged installations
+
+- Show a concise Portuguese warning with a public guide link. Include the complete AppArmor profile in the setup command and use that profile in the Ubuntu check.
+
+## 0.19.14 - Sync Ubuntu isolation checks with graceful command stops
+
+- Carry the updated command lifecycle and checkpoint handling into the Ubuntu isolation checks.
+
 ## 0.19.13 - Sync protected path checks with graceful command stops
 
 - Keep the protected path policy aligned with checkpoint and command lifecycle changes.
@@ -18,6 +30,14 @@ primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 ## 0.19.12 - Allow Git cleanup on stop and preserve undo checkpoints
 
 - Give Git time to release locks, report forced stops and missing checkpoints, and recheck cancellation before changes. Allow ten minutes for commit hooks. Keep background services only for fresh approvals and Full outside isolation.
+
+## 0.19.11 - Explain Ubuntu AppArmor isolation setup
+
+- Show setup guidance and the original bubblewrap diagnostic when an isolation probe fails under the user namespace restriction. Check the documented profile on Ubuntu 24.04.
+
+## 0.19.10 - Check command isolation on Ubuntu 24.04
+
+- Build the CLI and report its isolation status on a hosted Ubuntu runner with the distribution package and the existing kernel settings.
 
 ## 0.19.9 - Sync protected path checks with nonzero exit handling
 

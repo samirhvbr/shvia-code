@@ -70,3 +70,56 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check advisories
+
+  ubuntu-isolation:
+    if: ${{ !github.event.act }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ !env.ACT }}
+        with:
+          persist-credentials: false
+
+      - name: Build the CLI
+        if: ${{ !env.ACT }}
+        run: cargo build --locked
+
+      - name: Check isolation with Ubuntu's bubblewrap package
+        if: ${{ !env.ACT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/bin/bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          /usr/bin/bwrap --version
+          printf 'AppArmor enabled: '
+          cat /sys/module/apparmor/parameters/enabled
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          home=$(mktemp -d "$RUNNER_TEMP/anna-home.XXXXXX")
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          echo "Without bubblewrap on PATH"
+          env -i HOME="$home" PATH="$home" ./target/debug/anna config
+          echo "Distribution defaults"
+          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-before"
+          if grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-before"; then
+            exit 0
+          fi
+
+          # Apply the guide's profile only on this disposable hosted runner.
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          test ! -e /etc/apparmor.d/anna-bwrap
+          # Read the profile as data. Never execute Markdown as shell code.
+          profile="$RUNNER_TEMP/anna-bwrap"
+          awk '/^ANNA_BWRAP$/ { exit } copy { print } /<<.ANNA_BWRAP./ { copy=1 }' docs/USER-GUIDE.md > "$profile"
+          test -s "$profile"
+          sudo install -m 0644 /dev/stdin /etc/apparmor.d/anna-bwrap < "$profile"
+          sudo apparmor_parser -a /etc/apparmor.d/anna-bwrap
+          echo "With the bubblewrap profile"
+          env -i HOME="$home" PATH=/usr/bin:/bin ./target/debug/anna config | tee "$RUNNER_TEMP/anna-after"
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          grep -q '^isolam\.: ligado' "$RUNNER_TEMP/anna-after"

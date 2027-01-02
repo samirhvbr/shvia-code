@@ -59,7 +59,7 @@ fn preview_json(p: &Preview) -> Value {
         Preview::Command { command, why, abrir: Some(a) } => {
             let mut v = json!({"kind":"command","command":command,"why":format!("[{}] {why}", a.em_palavras())});
             match a {
-                Abrir::Tudo => v["outside_sandbox"] = json!(true),
+                Abrir::Tudo | Abrir::Servico => v["outside_sandbox"] = json!(true),
                 Abrir::Rede => v["sandbox_network"] = json!(true),
                 Abrir::Portas(nomes) => v["sandbox_ports"] = json!(nomes),
             }

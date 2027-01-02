@@ -90,6 +90,8 @@ pub enum Abrir {
     Rede,
     /// It runs outside: this line, until `anna` exits.
     Tudo,
+    /// A single approved run may keep a service alive.
+    Servico,
 }
 
 impl Abrir {
@@ -99,6 +101,7 @@ impl Abrir {
             Abrir::Portas(nomes) if nomes.iter().all(|n| duravel(n)) => format!("abrir {}, para os comandos deste projeto", lista_de_portas(nomes)),
             Abrir::Portas(nomes) => format!("abrir {}, até o fim da sessão", lista_de_portas(nomes)),
             Abrir::Rede => "com a rede aberta, até o fim da sessão".into(),
+            Abrir::Servico => "fora do isolamento só desta vez, mantendo o serviço em segundo plano".into(),
             Abrir::Tudo => "fora do isolamento, até o fim da sessão".into(),
         }
     }
@@ -133,6 +136,8 @@ struct Sessao {
     com_rede: BTreeSet<String>,
     /// Services of this machine that are not worth remembering (`duravel`).
     portas: BTreeSet<String>,
+    /// Commands whose background service the engine stopped.
+    stopped_services: BTreeSet<String>,
     /// They failed isolated, and this is what they missed.
     falhou: BTreeMap<String, Abrir>,
 }
@@ -189,10 +194,19 @@ pub fn falta(linha: &str) -> Option<Abrir> {
     sessao().falhou.get(linha).cloned()
 }
 
+pub fn remember_service(line: &str) {
+    sessao().stopped_services.insert(line.into());
+}
+
+pub fn stopped_service(line: &str) -> bool {
+    sessao().stopped_services.contains(line)
+}
+
 /// The person said yes.
 pub fn abrir(linha: &str, o_que: &Abrir) {
     let mut s = sessao();
     match o_que {
+        Abrir::Servico => drop(s.stopped_services.remove(linha)),
         Abrir::Tudo => drop(s.fora.insert(linha.into())),
         Abrir::Rede => drop(s.com_rede.insert(linha.into())),
         Abrir::Portas(nomes) => {

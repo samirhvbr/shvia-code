@@ -3,6 +3,18 @@
 Entradas no formato da mensagem de commit (`versão - comentário`), mais recente
 primeiro. É daqui que a skill COMMITTER tira a mensagem (CLAUDE.md §PS).
 
+## 0.19.18 - Sync Ubuntu isolation checks with service approval
+
+- Carry forward the updated service approval, process checks and checkpoint notices.
+
+## 0.19.17 - Sync protected path checks with service approval
+
+- Carry forward the updated service approval, process checks and checkpoint notices.
+
+## 0.19.16 - Request one-time approval to keep a background service running
+
+- Allow a stopped service to request a fresh card, ignore zombie group members on Linux, report non-Git folders once and honor longer or disabled commit deadlines.
+
 ## 0.19.15 - Make Ubuntu isolation guidance usable from packaged installations
 
 - Show a concise Portuguese warning with a public guide link. Include the complete AppArmor profile in the setup command and use that profile in the Ubuntu check.

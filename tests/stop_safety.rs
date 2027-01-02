@@ -267,3 +267,107 @@ esac
     assert_eq!(fs::read_to_string(lock).unwrap(), "busy\n");
     assert!(answer.contains("força") && answer.contains(".git/index.lock"));
 }
+
+#[test]
+fn keep_service_requires_a_fresh_card() {
+    use rustix::process::{kill_process, test_kill_process, Pid, Signal};
+    for (level, command, sandbox) in [
+        ("auto", "sh serve.sh", "off"),
+        ("edit", "make test", "off"),
+        ("auto", "make test", "on"),
+    ] {
+        let home = Home::new();
+        fs::write(
+            home.0.join("serve.sh"),
+            "readlink /proc/self/ns/pid > namespace\nsleep 60 >/dev/null 2>&1 & echo $! > pid\n",
+        )
+        .unwrap();
+        fs::write(home.0.join("Makefile"), "test:\n\t@sh serve.sh\n").unwrap();
+        let call = |id: &str, retry: bool| {
+            tools(vec![tool_call(
+                id,
+                "bash",
+                json!({"command":command,"why":"dev server","outside_sandbox":retry}),
+            )])
+        };
+        let (url, server) = gateway(vec![
+            call("first", false),
+            call("deny", true),
+            call("allow", true),
+            text("ok"),
+        ]);
+        let mut live = Live::start_env(&home, &url, &[("PATH", "/usr/bin:/bin"), ("SHVIA_SANDBOX", sandbox)]);
+        live.send(json!({"type":"approval","level":level}));
+        live.send(json!({"type":"user","text":"go"}));
+        for round in 0..3 {
+            let mut gate = None;
+            let answer = loop {
+                let e = live.wait_for(|e| e["type"] == "gate_request" || e["type"] == "tool_result");
+                if e["type"] == "tool_result" {
+                    break e["content"].as_str().unwrap().to_owned();
+                }
+                gate = Some(e);
+                live.send(json!({"decision":if round==1 {"reject"}else{"approve"}}));
+            };
+            let path = home.0.join("pid");
+            let ran = path.exists();
+            let mut alive = false;
+            // A PID reported inside an isolated namespace is not a host PID.
+            if ran
+                && fs::read_to_string(home.0.join("namespace")).unwrap().trim()
+                    == fs::read_link("/proc/self/ns/pid").unwrap().to_str().unwrap()
+            {
+                let pid = Pid::from_raw(fs::read_to_string(&path).unwrap().trim().parse().unwrap()).unwrap();
+                alive = test_kill_process(pid).is_ok();
+                if alive {
+                    let _ = kill_process(pid, Signal::KILL);
+                }
+            }
+            if ran {
+                fs::remove_file(path).unwrap();
+            }
+            eprintln!("{level} {command} sandbox={sandbox} round={round} ran={ran} alive={alive} {answer}");
+            if round == 0 {
+                assert!(ran && !alive && answer.contains("outside_sandbox=true"));
+            } else {
+                let gate = gate.unwrap();
+                assert_eq!(gate["policy"], "always");
+                assert_eq!(gate["preview"]["outside_sandbox"], true);
+                assert_eq!((ran, alive), (round == 2, round == 2));
+            }
+        }
+        live.wait_for(|e| e["type"] == "turn_done");
+        live.finish();
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn missing_repo_warns_once_but_each_failed_snapshot_warns() {
+    for repo_present in [false, true] {
+        let home = Home::new();
+        let project = if repo_present { repo() } else { Home::new() };
+        if repo_present {
+            git(&project.0, &["config", "filter.slow.required", "true"]);
+            git(&project.0, &["config", "filter.slow.clean", "false"]);
+        }
+        let write = |id: &str| tools(vec![tool_call(id, "write_file", json!({"path":id,"content":"data"}))]);
+        let (url, server) = gateway(vec![write("one"), text("ok"), write("two"), text("ok")]);
+        let mut live = Live::start_in(
+            &home,
+            &project.0,
+            &url,
+            &[("PATH", "/usr/bin:/bin"), ("TMPDIR", home.0.to_str().unwrap())],
+        );
+        for id in ["one", "two"] {
+            approve(&mut live);
+            let answer = result(&mut live);
+            eprintln!("repo={repo_present} {id} {answer}");
+            assert!(project.0.join(id).exists());
+            assert_eq!(answer.contains("ponto de volta"), repo_present || id == "one");
+            assert_eq!(answer.contains("não usa Git"), !repo_present && id == "one");
+        }
+        live.finish();
+        server.join().unwrap();
+    }
+}
